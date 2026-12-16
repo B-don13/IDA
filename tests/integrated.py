@@ -193,6 +193,41 @@ def recovery_test(app,root):
         w.submit("export_receipt",str(exported));wait(app,lambda:w.last and w.last[0]=="export_receipt",w)
         check("portable receipt actual file hashes",all(digest(OUT/label/r["path"])==r["sha256"] for r in json.loads(exported.read_text()) if r["status"]=="complete"))
     finally:w.close();app.processEvents()
+def metadata_public_test(app):
+    label="metadata-public";w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        w.url.setText("https://developer.mozilla.org/en-US/docs/Web/HTML/Reference")
+        w.scope.setText(r"^/en-US/docs/Web/HTML(?:/?|/Reference/?|/Guides/?|/Reference/Elements/?|/Reference/Elements/head/?)$")
+        w.dest.setText(str(OUT/label))
+        rows=click(app,w,w.discover,"discover")
+        pages=[r for r in rows if r.kind=="html"]
+        check("real MDN discovery reaches multiple actual pages",len(pages)>=2,[(r.title,r.url,r.status) for r in rows])
+        representative=next(r for r in pages if r.url.rstrip("/").endswith("/Reference"))
+        w.submit("test",lambda s:s.pick_field(representative.id,"Subject","text","","Unknown","h1"))
+        wait(app,lambda:w.last and w.last[0]=="test",w)
+        check("real site visually picked heading",w.last[1]["rule"]["selector"]=="h1")
+        w.submit("test",lambda s:s.pick_field(representative.id,"Modified","attribute","datetime","Undated","time[datetime]"))
+        wait(app,lambda:w.last and w.last[0]=="test",w)
+        check("real site visually picked modified date attribute",w.last[1]["rule"]["selector"]=="time[datetime]")
+        w.advanced.setChecked(True);app.processEvents()
+        rows=click(app,w,w.evaluate,"apply_fields")
+        good=[r for r in rows if r.kind=="html" and not r.issues and r.metadata.get("Modified") and r.metadata.get("Subject")]
+        check("independent real-site metadata fields evaluated on multiple pages",len(good)>=2 and len({r.metadata["Subject"] for r in good})>=2,[(r.title,r.metadata,r.issues) for r in rows])
+        chosen=good[:2]
+        for item in w.items():item.setCheckState(0,Qt.CheckState.Checked if item.data(0,Qt.ItemDataRole.UserRole) in {r.id for r in chosen} else Qt.CheckState.Unchecked)
+        w.advanced.setChecked(False);w.filename.setText("{Modified} - {Subject}");w.folders.setText("")
+        rows=click(app,w,w.preview,"preview")
+        one=next(r for r in rows if r.id==chosen[0].id)
+        existing=OUT/label/one.path;existing.parent.mkdir(parents=True,exist_ok=True);existing.write_bytes(b"Existing owner file")
+        rows=click(app,w,w.preview,"preview");new=next(r for r in rows if r.id==one.id)
+        check("real compound name collision resolved in actual preview",new.path!=one.path and "(2)" in new.path)
+        paths={r.id:r.path for r in rows if r.selected}
+        rows=click(app,w,w.acquire,"acquire")
+        completed=[r for r in rows if r.status=="complete"]
+        check("real metadata-derived output matches preview",len(completed)==2 and all(paths[r.id]==r.path and (OUT/label/r.path).exists() for r in completed))
+        check("unrelated existing file never overwritten",existing.read_bytes()==b"Existing owner file")
+        w.grab().save(str(OUT/(label+"-complete.png")))
+    finally:w.close();app.processEvents()
 def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
@@ -201,17 +236,18 @@ def main():
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a","-init_seg_name","init-$RepresentationID$.$ext$","-media_seg_name","chunk-$RepresentationID$-$Number%05d$.$ext$","manifest.mpd"],cwd=dash.name,check=True)
     Thread(target=server.serve_forever,daemon=True).start();status="FAIL"
     try:
-        test(app,"fixture",f"http://127.0.0.1:{server.server_port}/course/",r"^/(?:course/|lesson/|files/|media/)",True)
+        test(app,"fixture",f"http://127.0.0.1:{server.server_port}/course/","/course/; /lesson/; /files/; /media/",True)
         test(app,"public","https://www.rfc-editor.org/info/rfc9110/",r"^/(?:info/rfc9110/?|rfc/rfc9110\.(?:html|pdf|txt))$")
         state_test(app,f"http://127.0.0.1:{server.server_port}")
         media_test(app,f"http://127.0.0.1:{server.server_port}",True)
         media_test(app,"https://iandevlin.github.io/mdn/video-player-with-captions/video-with-captions.html")
         recovery_test(app,f"http://127.0.0.1:{server.server_port}")
+        metadata_public_test(app)
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close();dash.cleanup()
-        for label in ("fixture","public","states","media-fixture","media-public","recovery"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0

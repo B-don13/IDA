@@ -9,7 +9,7 @@ from threading import Event
 from datetime import date
 import httpx
 from playwright.sync_api import sync_playwright
-from .model import Resource,Store,identity,public_url,plan_paths,digest
+from .model import Resource,Store,identity,public_url,plan_paths,digest,scope_matcher
 from . import media
 
 CAPTURE=Path(__file__).resolve().parent/"capture.bundle.js"
@@ -137,7 +137,7 @@ class Session:
                 if label and tab.get_attribute("aria-selected")!="true" and self.page.get_by_role("tab",name=label,exact=True).count()==1:data["tabs"].append(label)
         return data
     def discover(self,start,scope,max_pages=100,resume=False):
-        rule=re.compile(scope or ".*")
+        rule=scope_matcher(scope)
         origin=urlsplit(start).netloc
         if not origin or urlsplit(start).scheme not in ("http","https"):raise ValueError("Enter an HTTP or HTTPS website URL.")
         config={"start":start,"scope":scope}
@@ -194,7 +194,7 @@ class Session:
                             # Retain conventional SPA hash routes, drop ordinary anchor fragments.
                             if p.fragment and not p.fragment.startswith(("/","!")):dest=urldefrag(dest)[0];p=urlsplit(dest)
                             if p.scheme not in ("http","https") or dest==final:continue
-                            if not item["media"] and (p.netloc!=origin or not rule.search(p.path)):continue
+                            if not item["media"] and (p.netloc!=origin or not rule(p.path)):continue
                             if json.dumps((dest,"page","")) in seen or dest in added:continue
                             added.add(dest)
                             entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""),item.get("group",""),item.get("duration"))

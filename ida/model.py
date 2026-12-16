@@ -15,6 +15,18 @@ def public_url(url):
         return urlunsplit((p.scheme,p.netloc.rsplit("@",1)[-1],p.path,urlencode(q),p.fragment))
     except ValueError:return ""
 
+def scope_matcher(scope):
+    """Ordinary site-relative prefixes or an explicit advanced regular expression."""
+    scope=scope.strip()
+    if scope in ("","*",".*"):return lambda path:True
+    if scope.startswith("^") or scope.startswith("regex:"):
+        expr=re.compile(scope.removeprefix("regex:"))
+        return lambda path:bool(expr.search(path))
+    prefixes=tuple(x.strip() for x in scope.split(";") if x.strip())
+    if not prefixes or any(not x.startswith("/") for x in prefixes):
+        raise ValueError("Scope: use * for the site, /path/ prefixes separated by semicolons, or regex: followed by a pattern.")
+    return lambda path:any(path==p.rstrip("/") or path.startswith(p.rstrip("/")+"/") for p in prefixes)
+
 def segment(s):
     s=unicodedata.normalize("NFC",str(s))
     s=re.sub(r'[\\/:*?"<>|\x00-\x1f]+',"-",s).strip(" .")
