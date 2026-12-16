@@ -6,6 +6,7 @@ from email.message import Message
 import os,re,mimetypes,json,hashlib,time
 from http.cookiejar import Cookie
 from threading import Event
+from datetime import date
 import httpx
 from playwright.sync_api import sync_playwright
 from .model import Resource,Store,identity,public_url,plan_paths,digest
@@ -65,7 +66,7 @@ class Session:
     def close(self):
         self.ctx.close();self.p.stop();self.store.close()
     def restore(self):
-        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[])),"fields":self.store.get("fields",[])}
+        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[])),"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{})}
     def open(self,url):
         self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
         return public_url(self.page.url)
@@ -205,14 +206,22 @@ class Session:
         old=self.store.get("destination")
         if old and str(Path(dest).resolve())!=old and any(r.status in ("complete","staged") for r in rows):
             raise ValueError("This run already contains acquired files. Start a new discovery for a different destination.")
-        plan_paths(rows,dest,filename,folders)
+        for r in rows:r.metadata={**(r.metadata or {}),"AcquisitionDate":date.today().isoformat()}
+        plan_paths(rows,dest,filename,folders,self.store.get("type_rules",{}))
         for r in rows:self.store.put(r)
         self.store.save("destination",str(Path(dest).resolve()))
         self.store.save("templates",{"filename":filename,"folders":folders})
         return rows
+    def set_type_rule(self,kind,filename,folders):
+        if kind not in ("html","document","image","media","caption","archive","file"):raise ValueError("Choose a resource type.")
+        rules=self.store.get("type_rules",{})
+        if filename.strip():rules[kind]={"filename":filename.strip(),"folders":folders.strip()}
+        else:rules.pop(kind,None)
+        self.store.save("type_rules",rules)
+        return {"type_rules":rules}
     def define_field(self,name,selector,mode,attribute,fallback):
         name=name.strip();selector=selector.strip();attribute=attribute.strip()
-        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3"}
+        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate"}
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or name in reserved:raise ValueError("Use a new variable name (letters, digits, underscore).")
         if not selector or mode not in ("text","attribute") or (mode=="attribute" and not attribute):raise ValueError("Choose a selector and, for attribute mode, its attribute name.")
         rule={"name":name,"selector":selector,"mode":mode,"attribute":attribute,"fallback":fallback.strip() or "Unknown"}
@@ -295,7 +304,7 @@ class Session:
         self.report("Metadata evaluated. Preview output paths.")
         return self.store.rows()
     def export_preset(self,path,scope,filename,folders):
-        payload={"version":1,"scope":scope,"filename":filename,"folders":folders,"fields":self.store.get("fields",[])}
+        payload={"version":1,"scope":scope,"filename":filename,"folders":folders,"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{})}
         with Path(path).open("x",encoding="utf-8") as f:json.dump(payload,f,indent=2,ensure_ascii=False)
         return {"preset":payload}
     def import_preset(self,path):
@@ -307,7 +316,11 @@ class Session:
             for rule in payload["fields"]:self.define_field(rule["name"],rule["selector"],rule["mode"],rule["attribute"],rule["fallback"])
         except Exception:
             self.store.save("fields",old);raise ValueError("Invalid metadata rule in preset.")
-        return {"preset":payload,"fields":self.store.get("fields",[])}
+        rules=payload.get("type_rules",{})
+        if not isinstance(rules,dict) or any(k not in ("html","document","image","media","caption","archive","file") or not isinstance(v,dict) or not isinstance(v.get("filename"),str) or not isinstance(v.get("folders"),str) for k,v in rules.items()):
+            self.store.save("fields",old);raise ValueError("Invalid resource type rules.")
+        self.store.save("type_rules",rules)
+        return {"preset":payload,"fields":self.store.get("fields",[]),"type_rules":rules}
     def capture(self,r,part):
         if not self.navigate_state(r.url,r.action):raise RuntimeError("Sign in again or page unavailable")
         content=self.page.evaluate("async () => (await window.idaCapture({removeFrames:false,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false})).content")
@@ -373,6 +386,7 @@ class Session:
                 self.store.put(r)
             self.report(r.title+": "+r.status)
         receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        self.report("Acquisition stopped" if self.stop.is_set() else "Acquisition finished · "+str(sum(x["status"]=="complete" for x in receipt))+" complete, "+str(sum(x["status"]!="complete" for x in receipt))+" remaining")
         self.store.save("receipt",receipt)
         # Keep run receipt in app state; never overwrite a user file in destination.
         (self.state/"receipt.json").write_text(json.dumps(receipt,indent=2,ensure_ascii=False),encoding="utf-8")

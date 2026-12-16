@@ -67,12 +67,18 @@ def test(app,label,url,scope,auth=False):
             w.submit("test",lambda s:s.import_preset(str(preset)))
             wait(app,lambda:w.last and w.last[0]=="test",w);check("preset roundtrip retains independent field definitions",len(w.last[1]["fields"])==2)
         check(label+" selection retained through configuration",set(w.selected())==set(chosen))
+        if auth:
+            w.type_panel.setChecked(True);w.type_kind.setCurrentText("document")
+            w.type_filename.setText("{LessonDate} - {Title} - original");w.type_folders.setText("{Section}/{ContentTitle}")
+            click(app,w,w.type_save,"set_type_rule")
+            w.type_panel.setChecked(False);w.advanced.setChecked(False);app.processEvents()
         filename_rule="{LessonDate} - {Title} - {Type}" if auth else "{Title} - {Type}"
         w.filename.setText(filename_rule)
         w.folders.setText("{Section}/{ContentTitle}")
         rows=click(app,w,w.preview,"preview");check(label+" preview selected paths",all(r.path for r in rows if r.selected))
         if auth:
             check("actual compound path contains independently extracted date",all(Path(r.path).name.startswith(r.metadata["LessonDate"]+" - ") for r in rows if r.selected))
+            check("per-type override applied only to documents",all(Path(r.path).stem.endswith(" - original") for r in rows if r.ext in ("pdf","docx")) and all(not Path(r.path).stem.endswith(" - original") for r in rows if r.kind=="html"))
             lookup={r.id:r for r in rows}
             check("lesson and its selected documents share actual proposed folder",all(Path(r.path).parent==Path(lookup[r.parent].path).parent for r in rows if r.ext in ("pdf","docx")))
         w.grab().save(str(OUT/(label+"-preview.png")))
@@ -96,6 +102,7 @@ def test(app,label,url,scope,auth=False):
     try:
         check(label+" reopened run configuration",Path(w.dest.text())==OUT/label and w.filename.text()==filename_rule and w.url.text()==url)
         check(label+" reopened selected outputs",set(w.selected())==set(chosen))
+        if auth:check("per-type rule restored after restart",w.type_rules["document"]["filename"].endswith(" - original"))
         rows=click(app,w,w.acquire,"acquire")
         check(label+" reopened retry preserves all completed outputs",first=={r.path:digest(OUT/label/r.path) for r in rows if r.status=="complete"})
     finally:w.close();app.processEvents()

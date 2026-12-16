@@ -5,7 +5,7 @@ from queue import Queue
 from threading import Event
 from PySide6.QtCore import QThread,Signal,Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
+from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLineEdit,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
 from .engine import Session
 class Worker(QThread):
     ready=Signal(object);done=Signal(str,object);failed=Signal(str);progress=Signal(str,object)
@@ -45,16 +45,29 @@ class Window(QWidget):
         browse.clicked.connect(lambda:self.choose());r=QHBoxLayout();r.addWidget(QLabel("Destination"));r.addWidget(self.dest,1);r.addWidget(browse);v.addLayout(r)
         f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Section}/{ContentTitle}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
         self.advanced=QGroupBox("Metadata fields and presets");self.advanced.setCheckable(True);self.advanced.setChecked(False);av=QVBoxLayout(self.advanced)
-        self.field_panel=QWidget();af=QFormLayout(self.field_panel);self.field_name=QLineEdit();self.field_selector=QLineEdit();self.field_mode=QComboBox();self.field_mode.addItems(["text","attribute"]);self.field_attribute=QLineEdit();self.field_fallback=QLineEdit("Unknown")
-        af.addRow("Variable",self.field_name);af.addRow("Selector (or pick visually)",self.field_selector);af.addRow("Extract",self.field_mode);af.addRow("Attribute name",self.field_attribute);af.addRow("Missing value",self.field_fallback)
+        self.field_panel=QWidget();af=QGridLayout(self.field_panel);self.field_name=QLineEdit();self.field_selector=QLineEdit();self.field_mode=QComboBox();self.field_mode.addItems(["text","attribute"]);self.field_attribute=QLineEdit();self.field_fallback=QLineEdit("Unknown")
+        af.addWidget(QLabel("Variable"),0,0);af.addWidget(self.field_name,0,1);af.addWidget(QLabel("Selector"),0,2);af.addWidget(self.field_selector,0,3)
+        af.addWidget(QLabel("Extract"),1,0);af.addWidget(self.field_mode,1,1);af.addWidget(QLabel("Attribute"),1,2);af.addWidget(self.field_attribute,1,3)
+        af.addWidget(QLabel("Missing value"),2,0);af.addWidget(self.field_fallback,2,1,1,3)
         row=QHBoxLayout();self.pick=QPushButton("Pick in browser");self.savefield=QPushButton("Save field");self.evaluate=QPushButton("Evaluate fields")
         self.savepreset=QPushButton("Save preset");self.loadpreset=QPushButton("Load preset")
         for button in (self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset):row.addWidget(button)
-        af.addRow(row);self.field_status=QLabel("No custom fields");af.addRow(self.field_status);av.addWidget(self.field_panel);self.field_panel.hide();self.advanced.toggled.connect(self.field_panel.setVisible);v.addWidget(self.advanced)
+        af.addLayout(row,3,0,1,4);self.field_status=QLabel("No custom fields");af.addWidget(self.field_status,4,0,1,4);av.addWidget(self.field_panel);self.field_panel.hide();self.advanced.toggled.connect(self.field_panel.setVisible);v.addWidget(self.advanced)
+        self.type_panel=QGroupBox("Optional resource-type naming");self.type_panel.setCheckable(True);self.type_panel.setChecked(False)
+        tl=QVBoxLayout(self.type_panel);self.type_body=QWidget();tf=QGridLayout(self.type_body)
+        self.type_kind=QComboBox();self.type_kind.addItems(["html","document","image","media","caption","archive","file"])
+        self.type_filename=QLineEdit();self.type_filename.setPlaceholderText("Blank removes override")
+        self.type_folders=QLineEdit();self.type_folders.setPlaceholderText("Blank saves flat")
+        self.type_save=QPushButton("Save override")
+        for i,(label,widget) in enumerate((("Type",self.type_kind),("Filename",self.type_filename),("Folder",self.type_folders))):
+            tf.addWidget(QLabel(label),0,i);tf.addWidget(widget,1,i)
+        tf.addWidget(self.type_save,1,3);tl.addWidget(self.type_body);self.type_body.hide();self.type_panel.toggled.connect(self.type_body.setVisible);v.addWidget(self.type_panel)
+        self.type_rules={};self.type_kind.currentTextChanged.connect(self.show_type_rule)
+        self.type_save.clicked.connect(lambda:self.submit("set_type_rule",self.type_kind.currentText(),self.type_filename.text(),self.type_folders.text()))
         r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select all");self.clear=QPushButton("Clear selection");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
         for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
         r.addWidget(self.filter,1);v.addLayout(r)
-        self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
+        self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setMinimumHeight(220);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
         r=QHBoxLayout();self.status=QLabel("Starting browser…");self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");r.addWidget(self.status,1);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
         self.setStyleSheet("QWidget{font-size:13px} QLabel#heading{font-size:23px;font-weight:600} QPushButton{padding:8px 12px} QLineEdit{padding:6px} QTreeWidget{padding:3px} QHeaderView::section{padding:7px;font-weight:600}")
         self.worker=Worker(state,headless);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
@@ -71,6 +84,9 @@ class Window(QWidget):
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
         self.controls(False)
+    def show_type_rule(self,*args):
+        rule=self.type_rules.get(self.type_kind.currentText(),{})
+        self.type_filename.setText(rule.get("filename",""));self.type_folders.setText(rule.get("folders",""))
     def show_fields(self,fields):
         self.field_status.setText("Available variables: "+", ".join("{"+x["name"]+"}" for x in fields) if fields else "No custom fields")
     def start_pick(self):
@@ -88,10 +104,10 @@ class Window(QWidget):
         if path:self.dest.setText(path)
     def controls(self,enabled):
         self.busy=not enabled
-        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset):w.setEnabled(enabled)
+        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled)
     def started(self,data):
-        self.display(data["rows"]);self.show_fields(data.get("fields",[]))
+        self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
         settings=data["discovery"]
         if settings:self.url.setText(settings["start"]);self.scope.setText(settings["scope"])
         if data["destination"]:self.dest.setText(data["destination"])
@@ -104,13 +120,14 @@ class Window(QWidget):
             return
         self.submit("acquire",self.selected())
     def submit(self,cmd,*args):
-        self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","test") else None
+        self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","set_type_rule","test") else None
         if cmd=="discover" and not args[-1]:self.preview_config=None
         self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
     def finished(self,cmd,value):
         self.last=(cmd,value)
         if isinstance(value,list):self.display(value)
-        if cmd in ("define_field","pick_field","apply_fields","import_preset"):self.preview_config=None
+        if cmd in ("define_field","pick_field","apply_fields","import_preset","set_type_rule"):self.preview_config=None
+        if isinstance(value,dict) and "type_rules" in value:self.type_rules=value["type_rules"];self.show_type_rule()
         if isinstance(value,dict) and "fields" in value:self.show_fields(value["fields"])
         if cmd=="pick_field":self.field_selector.setText(value["rule"]["selector"])
         if cmd=="import_preset":
