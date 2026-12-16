@@ -26,6 +26,16 @@ async function download(url,ext,token){
   }
   await chrome.downloads.cancel(id);throw Error("Download timed out");
 }
+async function captureStep(token,phase,operation,limit=30000){
+ const task=Promise.resolve().then(operation).then(value=>({done:true,value}),error=>({done:true,error}));
+ const end=Date.now()+limit;
+ while(Date.now()<end){
+  const result=await Promise.race([task,delay(500).then(()=>({done:false}))]);
+  if(result.done){if(result.error)throw result.error;return result.value;}
+  if((await rpc({kind:"progress",id:token,phase,bytes:0})).cancel)throw Error("Stopped "+phase);
+ }
+ throw Error("Capture timed out: "+phase);
+}
 async function execute(cmd){
   const a=cmd.args;
   if(cmd.op==="inspect")return inspect();
@@ -44,9 +54,13 @@ async function execute(cmd){
   if(cmd.op==="capture"){
     const observed=await inspect();
     if(observed.blocked||observed.url!==a.url)throw Error("Connected page differs from selected capture or requires sign-in.");
-    await chrome.scripting.executeScript({target:{tabId,allFrames:true},files:["frames.bundle.js"]});
-    await chrome.scripting.executeScript({target:{tabId},files:["capture.bundle.js"]});
-    const [{result:content}]=await chrome.scripting.executeScript({target:{tabId},func:async()=> (await window.idaCapture({removeFrames:false,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false})).content});
+    const [{result:frameCount}]=await chrome.scripting.executeScript({target:{tabId},func:()=>document.querySelectorAll("iframe,frame").length});
+    if(frameCount)throw Error("Frame-inclusive HTML capture is not yet supported by this selected-page trial.");
+    await captureStep(cmd.id,"Load SingleFile",()=>chrome.scripting.executeScript({target:{tabId},files:["capture.bundle.js"]}));
+    const [{result:content}]=await captureStep(cmd.id,"Capture top-level HTML",()=>chrome.scripting.executeScript({target:{tabId},func:async()=>{
+      const result=await window.idaCapture({removeFrames:true,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false});
+      return result.content;
+    }}),40000);
     if(!content||!/<html/i.test(content))throw Error("Empty HTML capture");
     const blob=URL.createObjectURL(new Blob([content],{type:"text/html;charset=utf-8"}));
     try{return await download(blob,"html",cmd.id);}finally{URL.revokeObjectURL(blob);}

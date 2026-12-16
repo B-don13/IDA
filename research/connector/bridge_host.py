@@ -41,7 +41,7 @@ try:
                 if not cancelled:atomic(root/("response-"+token+".json"),msg["result"])
                 (root/("cancel-"+token)).unlink(missing_ok=True);active=None;send({"ack":True})
             else:
-                if not cancelled:atomic(root/("progress-"+token+".json"),{"bytes":int(msg.get("bytes",0))})
+                if not cancelled:atomic(root/("progress-"+token+".json"),{"bytes":int(msg.get("bytes",0)),"phase":str(msg.get("phase",""))[:100]})
                 send({"cancel":cancelled})
         else:raise ValueError("Unknown control message")
 finally:(root/"online").unlink(missing_ok=True)

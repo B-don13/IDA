@@ -120,7 +120,15 @@ try:
         check("Desktop Discover reads authorized rendered page",any(r.title=="Authorized lesson" and r.kind=="html" for r in rows))
         check("Desktop discovery includes direct file/media/caption",{"html","pdf","mp4","vtt","bin","txt"}.issubset({r.ext for r in rows}),[(r.title,r.kind,r.ext) for r in rows])
         w.filename.setText("{ContentTitle} - {Title}");w.folders.setText("{Section}/{ContentTitle}")
+        pageid=next(r.id for r in rows if r.kind=="html")
+        for item in w.items():
+            if item.data(0,Qt.ItemDataRole.UserRole)==pageid:item.setCheckState(0,Qt.CheckState.Unchecked)
         rows=click(w,w.preview,"preview");w.grab().save(str(EVIDENCE/"desktop-preview.png"))
+        rows=click(w,w.acquire,"acquire")
+        check("Desktop direct download pass before HTML capture",sum(r.status=="complete" for r in rows)==5,[(r.title,r.status,r.message) for r in rows])
+        for item in w.items():
+            if item.data(0,Qt.ItemDataRole.UserRole)==pageid:item.setCheckState(0,Qt.CheckState.Checked)
+        rows=click(w,w.preview,"preview")
         rows=click(w,w.acquire,"acquire");completed=[r for r in rows if r.status=="complete"]
         check("Desktop Acquire captures HTML plus five original files",len(completed)==6,[(r.title,r.status,r.message) for r in rows])
         for r in completed:
@@ -130,7 +138,9 @@ try:
         check("Refused download not promoted",any(r.url.endswith("denied.pdf") and r.status=="failed" and not (dest/"fixture"/r.path).exists() for r in rows))
         check("All complete files match production receipt",all(digest(dest/"fixture"/r["path"])==r["sha256"] for r in json.loads((state/"receipt.json").read_text()) if r["status"]=="complete"))
         w.grab().save(str(EVIDENCE/"desktop-complete.png"));shutil.copyfile(state/"receipt.json",EVIDENCE/"fixture-receipt.json")
-        extpage.close();tab.goto("https://www.rfc-editor.org/info/rfc9110/",wait_until="domcontentloaded",timeout=60000)
+        extpage.close()
+        wait(lambda:not (bridge/"online").exists(),seconds=15)
+        tab.goto("https://www.rfc-editor.org/info/rfc9110/",wait_until="domcontentloaded",timeout=60000)
         extpage=connect(context,tab);w.url.setText(tab.url);w.dest.setText(str(dest/"public"))
         rows=click(w,w.discover,"discover")
         check("Real RFC documentation discovered through connector",any(r.kind=="html" and "rfc" in r.url.lower() for r in rows) and any(r.ext=="pdf" for r in rows),[(r.title,r.ext) for r in rows])
@@ -144,7 +154,10 @@ try:
             check("Captured fixture readable offline","Authorized lesson" in pg.locator("body").inner_text())
         w.close();w=None;context.close();status="PASS"
 finally:
-    if w:w.close()
+    if w:
+        w.grab().save(str(EVIDENCE/"desktop-last.png"))
+        if (state/"receipt.json").exists():shutil.copyfile(state/"receipt.json",EVIDENCE/"last-receipt.json")
+        w.close()
     server.shutdown();server.server_close()
     if dest.exists():shutil.copytree(dest,EVIDENCE/"output",dirs_exist_ok=True)
     (EVIDENCE/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")

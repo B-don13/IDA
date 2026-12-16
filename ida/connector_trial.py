@@ -30,7 +30,7 @@ class Bridge:
                     if not result.get("ok"):raise ValueError(result.get("error","Browser operation failed"))
                     result["token"]=token;return result
                 if progress.exists() and time.monotonic()-last>1:
-                    value=json.loads(progress.read_text(encoding="utf-8"));self.notify(f"Browser download: {value.get('bytes',0)/1048576:.1f} MiB");last=time.monotonic()
+                    value=json.loads(progress.read_text(encoding="utf-8"));self.notify(value.get("phase") or f"Browser download: {value.get('bytes',0)/1048576:.1f} MiB");last=time.monotonic()
                 if not (self.root/"online").exists():raise ValueError("Browser connector disconnected. Reconnect the tab.")
                 self.stop.wait(.1)
             cancel.touch();raise ValueError("Browser operation timed out.")
@@ -75,7 +75,10 @@ class ConnectorSession(Session):
         src=Path(result["path"]).resolve();expected="ida-"+result["token"]+output_extension(expected_ext)
         if src.parent.name!="IDA-connector-staging" or src.name!=expected:raise ValueError("Browser used a different staging path. Check browser download settings.")
         if not src.is_file() or not src.stat().st_size or src.stat().st_size!=result.get("bytes"):raise ValueError("Browser returned an incomplete download.")
-        shutil.copyfile(src,part);return result.get("mime","").lower()
+        shutil.copyfile(src,part)
+        if part.stat().st_size!=src.stat().st_size:raise ValueError("Incomplete local staging copy.")
+        src.unlink()
+        return result.get("mime","").lower()
     def capture(self,r,part):
         result=self.command("capture",url=r.url);self.copy_result(result,part,"html")
         if "<html" not in part.read_text(encoding="utf-8-sig").lower():raise ValueError("Invalid rendered HTML capture")
