@@ -32,7 +32,7 @@ class Worker(QThread):
 class Window(QWidget):
     def __init__(self,state,headless=False):
         super().__init__();self.setWindowTitle("IDA | Information Discovery & Acquisition");self.resize(1180,760)
-        self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None
+        self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None;self.keep_selection=None
         v=QVBoxLayout(self);v.setContentsMargins(22,18,22,18);v.setSpacing(12)
         title=QLabel("Information Discovery & Acquisition");title.setObjectName("heading");v.addWidget(title)
         v.addWidget(QLabel("Discover resources, select what matters, and save organized local files."))
@@ -104,6 +104,7 @@ class Window(QWidget):
             return
         self.submit("acquire",self.selected())
     def submit(self,cmd,*args):
+        self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","test") else None
         if cmd=="discover" and not args[-1]:self.preview_config=None
         self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
     def finished(self,cmd,value):
@@ -116,16 +117,16 @@ class Window(QWidget):
             p=value["preset"];self.scope.setText(p["scope"]);self.filename.setText(p["filename"]);self.folders.setText(p["folders"])
         if cmd=="preview":self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text())
         if cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
-        self.controls(True)
+        self.keep_selection=None;self.controls(True)
     def failed(self,msg):
-        self.error=msg;self.status.setText(msg);self.controls(True)
+        self.keep_selection=None;self.error=msg;self.status.setText(msg);self.controls(True)
     def progress(self,msg,rows):
         self.status.setText(msg);self.display(rows)
     def display(self,rows):
         self.rows=rows;self.tree.clear();items={}
         for r in rows:
             item=QTreeWidgetItem([r.title,r.kind,r.path,r.status]);item.setData(0,Qt.ItemDataRole.UserRole,r.id)
-            item.setToolTip(0,(r.message or r.title)+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if r.selected else Qt.CheckState.Unchecked)
+            item.setToolTip(0,(r.message or r.title)+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if (r.id in self.keep_selection if self.keep_selection is not None else r.selected) else Qt.CheckState.Unchecked)
             if r.status in ("unsupported","unreachable"):item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             items[r.id]=item
         for r in rows:
