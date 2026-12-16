@@ -33,7 +33,7 @@ class Site(BaseHTTPRequestHandler):
         if urlsplit(self.path).path!='/login': return self.send(404,'Not found')
         form=parse_qs(self.rfile.read(int(self.headers.get('Content-Length','0'))).decode())
         if form.get('username')==['ida-test'] and form.get('password')==['ida-test']:
-            return self.send(303,headers={'Location':'/course/','Set-Cookie':LOGIN+'; Path=/; HttpOnly; SameSite=Lax'})
+            return self.send(303,headers={'Location':'/course/','Set-Cookie':LOGIN+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600'})
         self.send(401,html('Login','Login failed','<a href="/login">Try again</a>'))
     def do_GET(self):
         path=urlsplit(self.path).path
@@ -42,6 +42,7 @@ class Site(BaseHTTPRequestHandler):
         if path=='/': return self.send(200,html('IDA Academy','Development home','<p>All data and accounts are synthetic.</p><ul><li><a href="/public/">Public resources</a></li><li><a href="/course/">SQL Mastery member course</a></li></ul>'))
         if path=='/public/': return self.send(200,html('Public resources','Public documentation','<p><a href="/public/reference/">Reference page</a></p>'))
         if path=='/public/reference/': return self.send(200,html('Reference','Query reference','<time datetime="2026-12-01">December 1, 2026</time><p>Public sample. <a href="/public/">Back</a></p>'))
+        if path=='/logout':return self.send(303,headers={'Location':'/login','Set-Cookie':'ida-fixture-session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'})
         if path=='/login': return self.send(200,html('Login','Member sign in','<form method="post" action="/login"><p><label>Username <input name="username" autocomplete="username"></label></p><p><label>Password <input name="password" type="password"></label></p><button>Sign in</button></form><small>Test-only account: ida-test / ida-test</small>'))
         if path=='/course/': return self.send(200,html('SQL Mastery','SQL Mastery course','<ul><li><a href="/course/retrieval/">01 - Retrieving data</a></li><li><a href="/course/relationships/">02 - Relationships</a></li></ul>'))
         if path=='/course/retrieval/': return self.send(200,html('SQL Mastery','Retrieving data','<ul id="lessons"><li><a href="/lesson/select">01 - SELECT statement</a></li></ul><button id="more" onclick="fetch(\'/api/more\').then(r=>r.json()).then(x=>{const a=document.createElement(\'a\');a.href=x.href;a.textContent=x.title;const li=document.createElement(\'li\');li.append(a);document.querySelector(\'#lessons\').append(li);this.remove()})">Load more lessons</button>'))
@@ -59,7 +60,9 @@ class Site(BaseHTTPRequestHandler):
                     self.wfile.write(payload[offset:offset+8192]);self.wfile.flush();time.sleep(.02)
             except (BrokenPipeError,ConnectionResetError):pass
             return
-        if path=='/media-test/':return self.send(200,html("Media tests","Media tests",'''<video src="/media/lesson.mp4" controls><track kind="captions" srclang="en" label="English" src="/media/caption.vtt"></video><video controls><source src="/media/hls/index.m3u8" type="application/vnd.apple.mpegurl"></video><video controls><source src="/dash/manifest.mpd" type="application/dash+xml"></video>'''))
+        if path=='/media-test/':return self.send(200,html("Media tests","Media tests",'''<video src="/media/lesson.mp4" controls><track kind="captions" srclang="en" label="English" src="/media/caption.vtt"><track kind="captions" srclang="es" label="Spanish" src="/media/spanish.vtt"></video><video controls><source src="/media/hls/index.m3u8" type="application/vnd.apple.mpegurl"></video><video controls><source src="/dash/manifest.mpd" type="application/dash+xml"></video><audio controls src="/media/audio.m4a"></audio>'''))
+        if path=='/media/spanish.vtt':return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nEjemplo de prueba.\n","text/vtt")
+        if path=='/media/audio.m4a':return self.send(200,(Path(self.server.dash_dir)/"audio.m4a").read_bytes(),"audio/mp4")
         if path.startswith('/dash/'):
             name=path.rsplit('/',1)[-1]
             file=Path(self.server.dash_dir)/name

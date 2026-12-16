@@ -358,7 +358,7 @@ class Session:
                     res.raise_for_status()
                     kind,ext,_,_=classify(res.headers,str(res.url))
                     if kind=="html" or (r.ext!="bin" and ext!=r.ext):
-                        raise RuntimeError("Unexpected resource type; sign in again or rediscover")
+                        raise ValueError("Unexpected response type. Open the browser, sign in if needed, then retry.")
                     with part.open("wb") as f:
                         for chunk in res.iter_bytes(65536):
                             if self.stop.is_set():raise InterruptedError("Cancelled")
@@ -416,7 +416,7 @@ class Session:
                 if r.status!="staged":
                     part.unlink(missing_ok=True)
                     r.status="cancelled" if isinstance(e,InterruptedError) else "failed"
-                r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
+                r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError,ValueError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
         receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]

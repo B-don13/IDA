@@ -105,6 +105,10 @@ def test(app,label,url,scope,auth=False):
         if auth:check("per-type rule restored after restart",w.type_rules["document"]["filename"].endswith(" - original"))
         rows=click(app,w,w.acquire,"acquire")
         check(label+" reopened retry preserves all completed outputs",first=={r.path:digest(OUT/label/r.path) for r in rows if r.status=="complete"})
+        if auth:
+            w.submit("test",lambda s:(s.page.goto(url),s.page.locator("h1").inner_text())[1])
+            wait(app,lambda:w.last and w.last[0]=="test",w)
+            check("persistent browser login survives application restart",w.last[1]=="SQL Mastery course")
     finally:w.close();app.processEvents()
     with sync_playwright() as p:
         b=p.chromium.launch(headless=True);ctx=b.new_context(offline=True);page=ctx.new_page()
@@ -147,7 +151,8 @@ def media_test(app,root,auth=False):
         rows=click(app,w,w.discover,"discover")
         if auth:
             check("authenticated direct HLS DASH and captions discovered",{"m3u8","mpd"}=={r.stream for r in rows if r.stream} and any(r.ext=="vtt" for r in rows) and any(r.kind=="media" and not r.stream for r in rows),[(r.title,r.ext,r.stream,r.status) for r in rows])
-            chosen={r.id for r in rows if r.kind in ("media","caption") and r.status=="discovered"}
+            chosen={r.id for r in rows if r.kind in ("media","caption") and r.status=="discovered" and r.language!="es"}
+            check("multiple caption languages visible for selection",{"en","es"}.issubset({r.language for r in rows if r.kind=="caption"}))
         else:
             mp4=next(r for r in rows if r.kind=="media" and r.ext=="mp4")
             caption=next(r for r in rows if r.kind=="caption" and (r.language=="en" or "English" in r.title))
@@ -158,9 +163,11 @@ def media_test(app,root,auth=False):
         rows=click(app,w,w.acquire,"acquire")
         done=[r for r in rows if r.status=="complete"]
         check(label+" selected playable outputs complete",len(done)==len(chosen),[(r.title,r.stream,r.status,r.message) for r in rows])
-        check(label+" all media decode and include expected tracks",all(r.media_info and "video" in r.media_info["tracks"] and "audio" in r.media_info["tracks"] and r.media_info["duration"]>0 for r in done if r.kind=="media"))
+        check(label+" all media decode and include expected tracks",all(r.media_info and ("video" in r.media_info["tracks"] or r.mime.startswith("audio/")) and "audio" in r.media_info["tracks"] and r.media_info["duration"]>0 for r in done if r.kind=="media"))
         if auth:
-            check("direct media original hash preserved",digest(OUT/label/next(r.path for r in done if r.kind=="media" and not r.stream))==digest(BASE/"lesson.mp4"))
+            check("direct media original hash preserved",digest(OUT/label/next(r.path for r in done if r.kind=="media" and not r.stream and r.ext=="mp4" and not r.mime.startswith("audio/")))==digest(BASE/"lesson.mp4"))
+            check("audio-only original acquired and validated",any(r.mime.startswith("audio/") and r.media_info["tracks"]==["audio"] for r in done if r.kind=="media"))
+            check("unselected Spanish captions not acquired",not any(r.language=="es" for r in done))
             check("both segmented representations assembled",sum(bool(r.media_info and r.media_info["assembled"]) for r in done)==2)
             check("caption original hash preserved",digest(OUT/label/next(r.path for r in done if r.ext=="vtt"))==digest(BASE/"caption.vtt"))
         else:check("real open media duration verified",abs(next(r.media_info["duration"] for r in done if r.kind=="media")-120)<1)
@@ -228,12 +235,33 @@ def metadata_public_test(app):
         check("unrelated existing file never overwritten",existing.read_bytes()==b"Existing owner file")
         w.grab().save(str(OUT/(label+"-complete.png")))
     finally:w.close();app.processEvents()
+def reauth_test(app,root):
+    label="reauth";w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        w.url.setText(root+"/course/");w.scope.setText("/course/; /lesson/; /files/; /media/")
+        w.dest.setText(str(OUT/label))
+        click(app,w,w.open,"open");w.submit("test",login);wait(app,lambda:w.last and w.last[0]=="test",w)
+        rows=click(app,w,w.discover,"discover")
+        doc=next(r for r in rows if r.ext=="pdf")
+        for item in w.items():item.setCheckState(0,Qt.CheckState.Checked if item.data(0,Qt.ItemDataRole.UserRole)==doc.id else Qt.CheckState.Unchecked)
+        rows=click(app,w,w.preview,"preview")
+        w.submit("test",lambda s:(s.page.goto(root+"/logout"),s.page.locator("h1").inner_text())[1])
+        wait(app,lambda:w.last and w.last[0]=="test",w)
+        check("ordinary logout invalidates authenticated session",w.last[1]=="Member sign in")
+        rows=click(app,w,w.acquire,"acquire")
+        failed=next(r for r in rows if r.id==doc.id)
+        check("expired session never saves login HTML as PDF",failed.status=="failed" and not (OUT/label/failed.path).exists() and "sign in" in failed.message)
+        click(app,w,w.open,"open");w.submit("test",login);wait(app,lambda:w.last and w.last[0]=="test",w)
+        rows=click(app,w,w.acquire,"acquire");done=next(r for r in rows if r.id==doc.id)
+        check("normal reauthentication retries same selected document",done.status=="complete" and digest(OUT/label/done.path) in {digest(BASE/"notes-1.pdf"),digest(BASE/"notes-2.pdf")})
+    finally:w.close();app.processEvents()
 def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
     import tempfile,subprocess
     dash=tempfile.TemporaryDirectory();server=make_server();server.dash_dir=dash.name
     subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a","-init_seg_name","init-$RepresentationID$.$ext$","-media_seg_name","chunk-$RepresentationID$-$Number%05d$.$ext$","manifest.mpd"],cwd=dash.name,check=True)
+    subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:a:0","-c:a","copy",str(Path(dash.name)/"audio.m4a")],check=True)
     Thread(target=server.serve_forever,daemon=True).start();status="FAIL"
     try:
         test(app,"fixture",f"http://127.0.0.1:{server.server_port}/course/","/course/; /lesson/; /files/; /media/",True)
@@ -243,11 +271,12 @@ def main():
         media_test(app,"https://iandevlin.github.io/mdn/video-player-with-captions/video-with-captions.html")
         recovery_test(app,f"http://127.0.0.1:{server.server_port}")
         metadata_public_test(app)
+        reauth_test(app,f"http://127.0.0.1:{server.server_port}")
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close();dash.cleanup()
-        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public","reauth"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0

@@ -41,7 +41,7 @@ class Window(QWidget):
         r=QHBoxLayout();r.addWidget(self.url,1);r.addWidget(self.open);r.addWidget(self.discover);r.addWidget(self.resume);v.addLayout(r)
         self.scope=QLineEdit("*");self.scope.setToolTip("Use * for the site or enter path prefixes, e.g. /course/; /lesson/. Advanced: regex:pattern.");self.limit=QSpinBox();self.limit.setRange(1,10000);self.limit.setValue(100)
         scope=QHBoxLayout();scope.addWidget(QLabel("Scope"));scope.addWidget(self.scope,1);scope.addWidget(QLabel("Items per pass"));scope.addWidget(self.limit);v.addLayout(scope)
-        self.dest=QLineEdit(str(Path.home()/"Downloads"/"IDA"));browse=QPushButton("Browse…")
+        self.dest=QLineEdit(str(Path.home()/"Downloads"/"IDA"));browse=QPushButton("Browse…");self.browse=browse
         browse.clicked.connect(lambda:self.choose());r=QHBoxLayout();r.addWidget(QLabel("Destination"));r.addWidget(self.dest,1);r.addWidget(browse);v.addLayout(r)
         f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Section}/{ContentTitle}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
         self.advanced=QGroupBox("Metadata fields and presets");self.advanced.setCheckable(True);self.advanced.setChecked(False);av=QVBoxLayout(self.advanced)
@@ -112,6 +112,7 @@ class Window(QWidget):
         self.busy=not enabled
         for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save,self.receipt):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled);self.quality.setEnabled(enabled)
+        for w in (self.url,self.scope,self.limit,self.dest,self.browse,self.filename,self.folders,self.advanced,self.type_panel,self.tree):w.setEnabled(enabled)
     def started(self,data):
         self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
         settings=data["discovery"]
@@ -127,6 +128,8 @@ class Window(QWidget):
             return
         self.submit("acquire",self.selected())
     def submit(self,cmd,*args):
+        if self.busy:return
+        if cmd=="preview":self.submitted_preview=tuple(args[:3])
         self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","set_type_rule","set_media_quality","test") else None
         if cmd=="discover" and not args[-1]:self.preview_config=None
         self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
@@ -141,7 +144,7 @@ class Window(QWidget):
         if cmd=="pick_field":self.field_selector.setText(value["rule"]["selector"])
         if cmd=="import_preset":
             p=value["preset"];self.scope.setText(p["scope"]);self.filename.setText(p["filename"]);self.folders.setText(p["folders"])
-        if cmd=="preview":self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text())
+        if cmd=="preview":self.preview_config=self.submitted_preview
         if cmd=="export_receipt":self.status.setText("Receipt exported")
         elif cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
         self.keep_selection=None;self.controls(True)
