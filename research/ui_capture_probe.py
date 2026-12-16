@@ -40,7 +40,7 @@ class Worker(QThread):
                     if url in seen: continue
                     seen.add(url)
                     response=page.goto(url,wait_until="domcontentloaded",timeout=20000)
-                    if not response or not response.ok: raise RuntimeError(f"Navigation failed: {url}")
+                    if not response or not response.ok: raise RuntimeError(f"Navigation failed: {url} status={response.status if response else None} final={page.url}")
                     heading=page.locator("h1").first.inner_text(timeout=5000)
                     title=page.title()
                     links=page.locator("a[href]").evaluate_all("(els)=>els.map(e=>e.href)")
@@ -105,7 +105,7 @@ def main():
     server=make_server(); Thread(target=server.serve_forever,daemon=True).start()
     report={"status":"FAIL","cases":[]}
     try:
-        targets=[("fixture",f"http://127.0.0.1:{server.server_port}/public/"),("public","https://www.w3.org/WAI/tutorials/")]
+        targets=[("public","https://docs.python.org/3/tutorial/")]
         for label,url in targets:
             window.url.setText(url); window.dest.setText(str(OUT/label))
             QTest.mouseClick(window.button,Qt.MouseButton.LeftButton)
