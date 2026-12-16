@@ -90,11 +90,11 @@ if os.name=="nt":
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,"Software\\"+browser+"\\NativeMessagingHosts\\org.ida.connector_probe") as key:
             winreg.SetValueEx(key,"",0,winreg.REG_SZ,str(manifest_path))
 else:
-    for browser in ("chromium","google-chrome","google-chrome-for-testing"):
-        directory=config/browser/"NativeMessagingHosts";directory.mkdir(parents=True,exist_ok=True)
-        manifest_file=directory/"org.ida.connector_probe.json"
-        if manifest_file.exists():raise RuntimeError("Unexpected existing probe registration")
-        manifest_file.write_text(json.dumps(host_manifest));registrations.append(manifest_file)
+    # Chromium's user-native-host directory follows DIR_USER_DATA, including the
+    # explicit isolated user-data directory used by this test.
+    directory=profile/"NativeMessagingHosts";directory.mkdir(parents=True,exist_ok=True)
+    manifest_file=directory/"org.ida.connector_probe.json"
+    manifest_file.write_text(json.dumps(host_manifest));registrations.append(manifest_file)
 (profile/"Default"/"Preferences").write_text(json.dumps({"download":{"default_directory":str(downloads),"prompt_for_download":False}}))
 context=None
 try:
@@ -112,9 +112,13 @@ try:
             tab.wait_for_url("**/member-page");assert tab.locator("h1").inner_text()=="Authorized lesson"
             ui=context.new_page();ui.goto("chrome-extension://"+extid+"/probe.html")
             ui.get_by_role("button",name="Execute desktop acquisition plan").click()
-            ui.wait_for_function("document.querySelector('#status').textContent !== 'Ready'",timeout=120000)
+            # Read DOM text using the locator; do not evaluate source strings or change extension CSP.
+            for _ in range(1200):
+                if ui.locator("#status").inner_text()!="Ready":break
+                ui.wait_for_timeout(100)
             ui.screenshot(path=str(EVIDENCE/"connector-result.png"))
             print("Connector UI:",ui.locator("#status").inner_text(),flush=True)
+            print("Native host registration:",host_manifest,flush=True)
             assert ui.locator("#status").inner_text()=="PASS"
             report=json.loads((root/"report.json").read_text())
             assert report["pass"]
