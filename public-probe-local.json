@@ -1,0 +1,12 @@
+[
+  {
+    "url": "https://example.com/",
+    "ok": false,
+    "error": "Page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at https://example.com/\nCall log:\n  - navigating to \"https://example.com/\", waiting until \"domcontentloaded\"\n"
+  },
+  {
+    "url": "https://www.iana.org/help/example-domains",
+    "ok": false,
+    "error": "Page.goto: net::ERR_BLOCKED_BY_ADMINISTRATOR at https://www.iana.org/help/example-domains\nCall log:\n  - navigating to \"https://www.iana.org/help/example-domains\", waiting until \"domcontentloaded\"\n"
+  }
+]

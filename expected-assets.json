@@ -1,0 +1,38 @@
+{
+  "assets/caption.vtt": {
+    "bytes": 112,
+    "sha256": "9489af7268f7b55d3329bda66de2214b983e9aea00f798568a144393d9038ca1"
+  },
+  "assets/diagram.svg": {
+    "bytes": 266,
+    "sha256": "4166a649cc5a6d2ce17dfaa725f411a228dca078f3a14722eaa145a1486b9be1"
+  },
+  "assets/hls/index.m3u8": {
+    "bytes": 144,
+    "sha256": "1cd2159ccf1ab94bb8b583dbfac1651aa49ab2748619e8f2b83d87f7465dfb80"
+  },
+  "assets/hls/part00.ts": {
+    "bytes": 83096,
+    "sha256": "bac1e25ac916a902235abce2dd2e31dd919f6a9bbe2bd21814f86226e433f77c"
+  },
+  "assets/hls/part01.ts": {
+    "bytes": 89300,
+    "sha256": "ebd2016562db748645cb43c59faa675c0f00078b68dc93cced0513648bb50b1b"
+  },
+  "assets/lesson.mp4": {
+    "bytes": 158522,
+    "sha256": "7ecf6898419e87748f0665eebf6b902245274e35c3cc18bbe5f5a71bb7b4afcb"
+  },
+  "assets/notes-1.pdf": {
+    "bytes": 1621,
+    "sha256": "13a42d064f1ee92d55fb17a1b87b0502e62a7a2e1b9264f0e7b8ae9d5cd6dbfe"
+  },
+  "assets/notes-2.pdf": {
+    "bytes": 1621,
+    "sha256": "bc8ee40e930629ad8d188c96074920900cd23f096958ba3a58cdf4aef673aedf"
+  },
+  "assets/practice.docx": {
+    "bytes": 36673,
+    "sha256": "1012eb2cade01095b4d57424d15750671493064a4014cd2cb6a7885202a4424c"
+  }
+}

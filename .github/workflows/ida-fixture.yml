@@ -1,0 +1,38 @@
+name: IDA development browser feasibility
+on:
+  workflow_dispatch:
+    inputs:
+      public_probe:
+        description: Also test ordinary public website navigation
+        type: boolean
+        default: true
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser dependencies
+        run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+      - name: Verify fixture HTTP behavior
+        run: python check_http.py
+      - name: Real browser workflow
+        env:
+          PUBLIC_PROBE: ${{ inputs.public_probe }}
+        run: |
+          if [ "$PUBLIC_PROBE" = "true" ]; then
+            python browser_fixture_probe.py --public --out evidence
+          else
+            python browser_fixture_probe.py --out evidence
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: IDA-browser-evidence
+          path: evidence/

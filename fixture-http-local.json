@@ -1,0 +1,73 @@
+{
+  "status": "PASS",
+  "checks": [
+    {
+      "name": "public recursive links",
+      "pass": true
+    },
+    {
+      "name": "member resource redirects before login",
+      "pass": true
+    },
+    {
+      "name": "login/session",
+      "pass": true
+    },
+    {
+      "name": "session reused and nested lesson",
+      "pass": true
+    },
+    {
+      "name": "dynamic endpoint",
+      "pass": true
+    },
+    {
+      "name": "collapsed lesson navigation",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /files/notes/1",
+      "pass": true
+    },
+    {
+      "name": "extensionless PDF, repeated filename: /files/notes/1",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /files/notes/2",
+      "pass": true
+    },
+    {
+      "name": "extensionless PDF, repeated filename: /files/notes/2",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /files/practice",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /media/lesson.mp4",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /media/caption.vtt",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /media/hls/index.m3u8",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /media/hls/part00.ts",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /media/hls/part01.ts",
+      "pass": true
+    },
+    {
+      "name": "exact bytes: /diagram.svg",
+      "pass": true
+    }
+  ]
+}
