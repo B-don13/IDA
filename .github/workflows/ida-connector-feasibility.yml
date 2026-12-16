@@ -1,0 +1,36 @@
+name: IDA browser connector feasibility
+on:
+  push:
+    branches: [research/browser-connector-feasibility]
+    paths: ["research/connector/**", ".github/workflows/ida-connector-feasibility.yml"]
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: .
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install playwright==1.66.0
+      - if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: |
+          python -m playwright install chromium
+          python -m pip install pyinstaller==6.16.0
+          python -m PyInstaller --noconfirm --onefile --console --name IDA-connector-probe-host --paths . research/connector/host.py
+      - run: python research/connector/run_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: connector-probe-${{ matrix.os }}
+          path: connector-evidence/

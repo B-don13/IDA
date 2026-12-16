@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "IDA connector feasibility",
+  "version": "0.0.1",
+  "permissions": [
+    "downloads",
+    "nativeMessaging",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ]
+}
