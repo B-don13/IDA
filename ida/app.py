@@ -16,7 +16,7 @@ class Worker(QThread):
         try:
             session=Session(self.state,self.headless,lambda text,rows:self.progress.emit(text,rows))
             session.stop=self.cancel
-            self.ready.emit(session.store.rows())
+            self.ready.emit(session.restore())
             while True:
                 cmd,args=self.queue.get()
                 if cmd=="close":break
@@ -55,7 +55,7 @@ class Window(QWidget):
         self.discover.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),False))
         self.resume.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),True))
         self.preview.clicked.connect(lambda:self.submit("preview",self.dest.text(),self.filename.text(),self.folders.text(),self.selected()))
-        self.acquire.clicked.connect(lambda:self.submit("acquire",self.selected()))
+        self.acquire.clicked.connect(self.start_acquire)
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
         self.controls(False)
@@ -66,14 +66,27 @@ class Window(QWidget):
         self.busy=not enabled
         for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled)
-    def started(self,rows):
-        self.display(rows);self.controls(True);self.status.setText("Browser ready")
+    def started(self,data):
+        self.display(data["rows"])
+        settings=data["discovery"]
+        if settings:self.url.setText(settings["start"]);self.scope.setText(settings["scope"])
+        if data["destination"]:self.dest.setText(data["destination"])
+        if data["templates"]:self.filename.setText(data["templates"]["filename"]);self.folders.setText(data["templates"]["folders"])
+        self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text()) if data["destination"] else None
+        self.controls(True);self.status.setText("Browser ready · "+str(data["pending"])+" pending")
+    def start_acquire(self):
+        if getattr(self,"preview_config",None)!=(self.dest.text(),self.filename.text(),self.folders.text()):
+            self.status.setText("Preview the current destination and naming rules first.")
+            return
+        self.submit("acquire",self.selected())
     def submit(self,cmd,*args):
+        if cmd=="discover" and not args[-1]:self.preview_config=None
         self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
     def finished(self,cmd,value):
         self.last=(cmd,value)
         if isinstance(value,list):self.display(value)
-        self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
+        if cmd=="preview":self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text())
+        if cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
         self.controls(True)
     def failed(self,msg):
         self.error=msg;self.status.setText(msg);self.controls(True)

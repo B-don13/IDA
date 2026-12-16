@@ -34,7 +34,11 @@ def test(app,label,url,scope,auth=False):
         click(app,w,w.open,"open")
         if auth:
             w.submit("test",login);wait(app,lambda:w.last and w.last[0]=="test",w);check("normal fixture browser login",w.last[1]=="SQL Mastery course")
+        w.limit.setValue(2)
         rows=click(app,w,w.discover,"discover")
+        check(label+" bounded discovery pass",len(rows)<=2)
+        w.limit.setValue(100)
+        rows=click(app,w,w.resume,"discover")
         if auth:
             check("all three dynamic lessons discovered",{"SELECT statement","WHERE clause","Inner joins"}.issubset({r.title for r in rows}),[(r.title,r.kind,r.status) for r in rows])
             check("extensionless files classified",sum(r.ext=="pdf" for r in rows)==2 and sum(r.ext=="docx" for r in rows)==1)
@@ -44,6 +48,8 @@ def test(app,label,url,scope,auth=False):
             check("real RFC mixed discovery",{"html","pdf","txt"}.issubset({r.ext for r in rows}),[(r.title,r.ext) for r in rows])
             chosen=[next(r.id for r in rows if r.ext==ext) for ext in ("html","pdf","txt")]
         for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
+        w.filename.setText("{Title} - {Type}")
+        w.folders.setText("{Parent}")
         rows=click(app,w,w.preview,"preview");check(label+" preview selected paths",all(r.path for r in rows if r.selected))
         w.grab().save(str(OUT/(label+"-preview.png")))
         rows=click(app,w,w.acquire,"acquire")
@@ -58,6 +64,13 @@ def test(app,label,url,scope,auth=False):
         rows=click(app,w,w.acquire,"acquire")
         check(label+" retry preserves successful bytes",first=={r.path:digest(OUT/label/r.path) for r in rows if r.status=="complete"})
         w.grab().save(str(OUT/(label+"-complete.png")))
+    finally:w.close();app.processEvents()
+    w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        check(label+" reopened run configuration",Path(w.dest.text())==OUT/label and w.filename.text()=="{Title} - {Type}" and w.url.text()==url)
+        check(label+" reopened selected outputs",set(w.selected())==set(chosen))
+        rows=click(app,w,w.acquire,"acquire")
+        check(label+" reopened retry preserves all completed outputs",first=={r.path:digest(OUT/label/r.path) for r in rows if r.status=="complete"})
     finally:w.close();app.processEvents()
     with sync_playwright() as p:
         b=p.chromium.launch(headless=True);ctx=b.new_context(offline=True);page=ctx.new_page()

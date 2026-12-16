@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,urldefrag,unquote
 from email.message import Message
 import os,re,mimetypes,json,hashlib
+from http.cookiejar import Cookie
 from threading import Event
 import httpx
 from playwright.sync_api import sync_playwright
@@ -27,21 +28,24 @@ class Session:
         self.state=Path(state);self.state.mkdir(parents=True,exist_ok=True)
         self.notify=notify;self.stop=Event()
         self.store=Store(self.state/"run.sqlite")
+        if not CAPTURE.exists() or not FRAMES.exists():raise RuntimeError("Capture bundle missing. Run npm run build:capture.")
         self.p=sync_playwright().start()
         self.ctx=self.p.chromium.launch_persistent_context(str(self.state/"profile"),headless=headless,accept_downloads=True)
-        if not CAPTURE.exists() or not FRAMES.exists():raise RuntimeError("Capture bundle missing. Run npm run build:capture.")
         self.ctx.add_init_script(path=str(FRAMES));self.ctx.add_init_script(path=str(CAPTURE))
         self.page=self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.useragent=self.page.evaluate("navigator.userAgent")
     def close(self):
         self.ctx.close();self.p.stop();self.store.close()
+    def restore(self):
+        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[]))}
     def open(self,url):
         self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
         return public_url(self.page.url)
     def client(self,url,referer=None):
         c=httpx.Client(follow_redirects=True,timeout=httpx.Timeout(35,connect=15),headers={"User-Agent":self.useragent,**({"Referer":referer} if referer else {})})
         for cookie in self.ctx.cookies([url]):
-            c.cookies.set(cookie["name"],cookie["value"],domain=cookie["domain"],path=cookie["path"])
+            domain=cookie["domain"];expiry=int(cookie["expires"]) if cookie["expires"]>0 else None
+            c.cookies.jar.set_cookie(Cookie(0,cookie["name"],cookie["value"],None,False,domain,domain.startswith("."),domain.startswith("."),cookie["path"],True,cookie["secure"],expiry,expiry is None,None,None,{},False))
         return c
     def headers(self,url,referer=None):
         with self.client(url,referer) as c:
@@ -84,7 +88,8 @@ class Session:
         origin=urlsplit(start).netloc
         if not origin or urlsplit(start).scheme not in ("http","https"):raise ValueError("Enter an HTTP or HTTPS website URL.")
         config={"start":start,"scope":scope}
-        if resume and self.store.get("discovery")==config:
+        if resume and self.store.get("discovery")!=config:raise ValueError("Resume requires the original URL and scope. Use Discover for a new run.")
+        if resume:
             queue=deque(self.store.get("frontier",[]));seen=set(self.store.get("seen",[]))
         else:
             self.store.reset();queue=deque([(start,"","","",False)]);seen=set()
@@ -138,8 +143,10 @@ class Session:
             seen.add(json.dumps(key));queue.popleft();checkpoint()
             self.report("Discovered "+str(len(self.store.rows()))+" resources; "+str(len(queue))+" pending")
         checkpoint()
+        self.report("Discovery paused: "+str(len(queue))+" pending" if queue else "Discovery complete · "+str(len(self.store.rows()))+" resources")
         return self.store.rows()
     def preview(self,dest,filename,folders,selected=None):
+        if not dest.strip():raise ValueError("Choose a destination folder.")
         rows=self.store.rows()
         if selected is not None:
             for r in rows:r.selected=r.id in selected
@@ -188,6 +195,8 @@ class Session:
         if not self.store.get("destination"):raise ValueError("Preview output paths first.")
         dest.mkdir(parents=True,exist_ok=True)
         rows=self.store.rows()
+        if not ids:raise ValueError("Select at least one resource.")
+        if any(r.id in ids and r.status not in ("unsupported","unreachable") and not r.path for r in rows):raise ValueError("Preview paths before acquiring newly selected resources.")
         for r in rows:r.selected=r.id in ids;self.store.put(r)
         for r in rows:
             if self.stop.is_set():break
