@@ -1,0 +1,50 @@
+name: IDA completion-strategy research
+on:
+  push:
+    branches: [research/requirement-integration]
+    paths: [research/completion_probe.py, .github/workflows/ida-completion-research.yml]
+jobs:
+  windows-research:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+      PYTHONPATH: .
+      PLAYWRIGHT_BROWSERS_PATH: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned research stack
+        run: |
+          python -m pip install playwright==1.66.0 PySide6-Essentials==6.8.3 pyinstaller==6.16.0
+          python -m playwright install chromium
+      - name: Prepare capture bundles
+        shell: bash
+        run: |
+          npm install --no-save single-file-core@1.29.2 esbuild@0.25.12
+          npx esbuild research/capture.js --bundle --format=iife --outfile=research/capture.bundle.js
+          printf 'import "single-file-core/single-file-frames.js";\n' > research/frames.js
+          npx esbuild research/frames.js --bundle --format=iife --outfile=research/frames.bundle.js
+      - name: Package native research executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onedir --name IDAResearch --paths . --collect-all playwright --add-data "assets:assets" --add-data "research/capture.bundle.js:research" --add-data "research/frames.bundle.js:research" research/completion_probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Execute packaged GUI to real browser and acquisition
+        shell: pwsh
+        run: |
+          $env:IDA_EVIDENCE = "$pwd/completion-evidence"
+          $env:PYTHONPATH = ""
+          & .\dist\IDAResearch\IDAResearch.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-completion-research
+          path: completion-evidence/
