@@ -64,6 +64,7 @@ class Window(QWidget):
         tf.addWidget(self.type_save,1,3);tl.addWidget(self.type_body);self.type_body.hide();self.type_panel.toggled.connect(self.type_body.setVisible);v.addWidget(self.type_panel)
         self.type_rules={};self.type_kind.currentTextChanged.connect(self.show_type_rule)
         self.type_save.clicked.connect(lambda:self.submit("set_type_rule",self.type_kind.currentText(),self.type_filename.text(),self.type_folders.text()))
+        q=QHBoxLayout();q.addWidget(QLabel("Stream quality"));self.quality=QComboBox();self.quality.addItems(["best","720p","480p"]);q.addWidget(self.quality);q.addStretch(1);v.addLayout(q)
         r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select all");self.clear=QPushButton("Clear selection");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
         for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
         r.addWidget(self.filter,1);v.addLayout(r)
@@ -81,6 +82,7 @@ class Window(QWidget):
         self.evaluate.clicked.connect(lambda:self.submit("apply_fields"))
         self.savepreset.clicked.connect(self.save_preset)
         self.loadpreset.clicked.connect(self.load_preset)
+        self.quality.currentTextChanged.connect(lambda value:self.submit("set_media_quality",value) if not self.busy else None)
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
         self.controls(False)
@@ -105,7 +107,7 @@ class Window(QWidget):
     def controls(self,enabled):
         self.busy=not enabled
         for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save):w.setEnabled(enabled)
-        self.cancel.setEnabled(not enabled)
+        self.cancel.setEnabled(not enabled);self.quality.setEnabled(enabled)
     def started(self,data):
         self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
         settings=data["discovery"]
@@ -113,6 +115,7 @@ class Window(QWidget):
         if data["destination"]:self.dest.setText(data["destination"])
         if data["templates"]:self.filename.setText(data["templates"]["filename"]);self.folders.setText(data["templates"]["folders"])
         self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text()) if data["destination"] else None
+        self.quality.blockSignals(True);self.quality.setCurrentText(data.get("media_quality","best"));self.quality.blockSignals(False)
         self.controls(True);self.status.setText("Browser ready · "+str(data["pending"])+" pending")
     def start_acquire(self):
         if getattr(self,"preview_config",None)!=(self.dest.text(),self.filename.text(),self.folders.text()):
@@ -120,7 +123,7 @@ class Window(QWidget):
             return
         self.submit("acquire",self.selected())
     def submit(self,cmd,*args):
-        self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","set_type_rule","test") else None
+        self.keep_selection=set(self.selected()) if cmd in ("define_field","pick_field","apply_fields","import_preset","export_preset","set_type_rule","set_media_quality","test") else None
         if cmd=="discover" and not args[-1]:self.preview_config=None
         self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
     def finished(self,cmd,value):
@@ -128,6 +131,8 @@ class Window(QWidget):
         if isinstance(value,list):self.display(value)
         if cmd in ("define_field","pick_field","apply_fields","import_preset","set_type_rule"):self.preview_config=None
         if isinstance(value,dict) and "type_rules" in value:self.type_rules=value["type_rules"];self.show_type_rule()
+        if isinstance(value,dict) and "media_quality" in value:
+            self.quality.blockSignals(True);self.quality.setCurrentText(value["media_quality"]);self.quality.blockSignals(False)
         if isinstance(value,dict) and "fields" in value:self.show_fields(value["fields"])
         if cmd=="pick_field":self.field_selector.setText(value["rule"]["selector"])
         if cmd=="import_preset":

@@ -37,7 +37,7 @@ class Site(BaseHTTPRequestHandler):
         self.send(401,html('Login','Login failed','<a href="/login">Try again</a>'))
     def do_GET(self):
         path=urlsplit(self.path).path
-        if path.startswith(('/course/','/lesson/','/files/','/media/','/api/')) and not self.authorized():
+        if path.startswith(('/course/','/lesson/','/files/','/media/','/api/','/media-test/','/dash/')) and not self.authorized():
             return self.send(302,headers={'Location':'/login'})
         if path=='/': return self.send(200,html('IDA Academy','Development home','<p>All data and accounts are synthetic.</p><ul><li><a href="/public/">Public resources</a></li><li><a href="/course/">SQL Mastery member course</a></li></ul>'))
         if path=='/public/': return self.send(200,html('Public resources','Public documentation','<p><a href="/public/reference/">Reference page</a></p>'))
@@ -48,6 +48,12 @@ class Site(BaseHTTPRequestHandler):
         if path=='/api/more': return self.send(200,json.dumps({'href':'/lesson/where','title':'02 - WHERE clause'}),'application/json')
         if path=='/course/relationships/': return self.send(200,html('SQL Mastery','Relationships','<details><summary>Show lessons</summary><a href="/lesson/joins">01 - Inner joins</a></details>'))
         if path.startswith('/lesson/') and path.split('/')[-1] in LESSONS: return self.send(200,lesson(path.split('/')[-1]))
+        if path=='/media-test/':return self.send(200,html("Media tests","Media tests",'''<video src="/media/lesson.mp4" controls><track kind="captions" srclang="en" label="English" src="/media/caption.vtt"></video><video controls><source src="/media/hls/index.m3u8" type="application/vnd.apple.mpegurl"></video><video controls><source src="/dash/manifest.mpd" type="application/dash+xml"></video>'''))
+        if path.startswith('/dash/'):
+            name=path.rsplit('/',1)[-1]
+            file=Path(self.server.dash_dir)/name
+            if file.is_file():return self.send(200,file.read_bytes(),'application/dash+xml' if name.endswith('.mpd') else 'video/mp4')
+            return self.send(404,'Not found','text/plain')
         if path=='/state/':return self.send(200,html("Interactive manual","Interactive manual",'''<div role="tablist"><button role="tab" aria-selected="true" onclick="change(this,'Overview')">Overview</button><button role="tab" aria-selected="false" onclick="change(this,'Exercises')">Exercises</button></div><p id="panel">Overview content</p><script>function change(b,n){document.querySelectorAll('[role=tab]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));document.querySelector('#panel').textContent=n+' content';if(n==='Exercises')fetch('/state/hidden-document').then(r=>r.arrayBuffer()).then(()=>document.querySelector('#panel').textContent+=' ready')}</script>'''))
         if path=='/state/hidden-document':return self.send(200,(BASE/'notes-1.pdf').read_bytes(),'application/pdf',{'Content-Disposition':'attachment; filename="hidden-document.pdf"'})
         if path=='/style.css': return self.send(200,CSS,'text/css')

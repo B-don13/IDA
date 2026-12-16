@@ -10,6 +10,7 @@ from datetime import date
 import httpx
 from playwright.sync_api import sync_playwright
 from .model import Resource,Store,identity,public_url,plan_paths,digest
+from . import media
 
 CAPTURE=Path(__file__).resolve().parent/"capture.bundle.js"
 FRAMES=Path(__file__).resolve().parent/"frames.bundle.js"
@@ -65,8 +66,12 @@ class Session:
         finally:self.collecting=False
     def close(self):
         self.ctx.close();self.p.stop();self.store.close()
+    def set_media_quality(self,quality):
+        if quality not in ("best","720p","480p"):raise ValueError("Choose a supported quality")
+        self.store.save("media_quality",quality)
+        return {"media_quality":quality}
     def restore(self):
-        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[])),"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{})}
+        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[])),"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{}),"media_quality":self.store.get("media_quality","best")}
     def open(self,url):
         self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
         return public_url(self.page.url)
@@ -110,7 +115,7 @@ class Session:
            title:document.title, h1:document.querySelector('h1')?.innerText||document.title,
            h2:document.querySelector('h2')?.innerText||'',h3:document.querySelector('h3')?.innerText||'',
            links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false})),
-           embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>({url:e.src,label:e.label||e.srclang||e.tagName,media:true}))
+           embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>({url:e.src,label:e.label||e.srclang||e.tagName,media:true,language:e.srclang||""}))
         })""")
         for frame in self.page.frames:
             if frame==self.page.main_frame:continue
@@ -143,6 +148,7 @@ class Session:
             url,parent,context,label,embedded,*extra=queue[0]
             action=extra[0] if extra else ""
             observed=bool(extra[1]) if len(extra)>1 else False
+            language=extra[2] if len(extra)>2 else ""
             # Retain per-parent file occurrences, but visit each page once.
             key=(url,parent if parent else "",action)
             if json.dumps(key) in seen:queue.popleft();continue
@@ -183,13 +189,13 @@ class Session:
                             if not item["media"] and (p.netloc!=origin or not rule.search(p.path)):continue
                             if json.dumps((dest,"page","")) in seen or dest in added:continue
                             added.add(dest)
-                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")))
+                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""))
                             if json.dumps((dest,uid,"")) not in seen and list(entry) not in queue and entry not in queue:queue.append(entry)
                 else:
                     uid=identity(url,parent)
-                    # Segmented media are visible but not falsely offered as playable files in P1.
-                    unsupported=ext in ("m3u8","mpd")
-                    self.store.put(Resource(uid,url,kind,label or name,parent,context,ext,mime,name,"unsupported" if unsupported else "discovered","Stream assembly is pending P3" if unsupported else "",not unsupported,observed=observed))
+                    stream=ext if ext in ("m3u8","mpd") else ""
+                    unsupported=bool(stream and not media.tools_available())
+                    self.store.put(Resource(uid,url,kind,label or name,parent,context,"mp4" if stream else ext,mime,name,"unsupported" if unsupported else "discovered","FFmpeg runtime missing" if unsupported else ("Assembled MP4" if stream else ""),not unsupported,observed=observed,stream=stream,language=language))
             except Exception as e:
                 uid=identity(url,parent)
                 self.store.put(Resource(uid,url,"unknown",label or "Unavailable resource",parent,context,status="unreachable",message=type(e).__name__+": discovery failed",selected=False))
@@ -221,7 +227,7 @@ class Session:
         return {"type_rules":rules}
     def define_field(self,name,selector,mode,attribute,fallback):
         name=name.strip();selector=selector.strip();attribute=attribute.strip()
-        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate"}
+        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate","Language"}
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or name in reserved:raise ValueError("Use a new variable name (letters, digits, underscore).")
         if not selector or mode not in ("text","attribute") or (mode=="attribute" and not attribute):raise ValueError("Choose a selector and, for attribute mode, its attribute name.")
         rule={"name":name,"selector":selector,"mode":mode,"attribute":attribute,"fallback":fallback.strip() or "Unknown"}
@@ -304,7 +310,7 @@ class Session:
         self.report("Metadata evaluated. Preview output paths.")
         return self.store.rows()
     def export_preset(self,path,scope,filename,folders):
-        payload={"version":1,"scope":scope,"filename":filename,"folders":folders,"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{})}
+        payload={"version":1,"scope":scope,"filename":filename,"folders":folders,"fields":self.store.get("fields",[]),"type_rules":self.store.get("type_rules",{}),"media_quality":self.store.get("media_quality","best")}
         with Path(path).open("x",encoding="utf-8") as f:json.dump(payload,f,indent=2,ensure_ascii=False)
         return {"preset":payload}
     def import_preset(self,path):
@@ -320,16 +326,21 @@ class Session:
         if not isinstance(rules,dict) or any(k not in ("html","document","image","media","caption","archive","file") or not isinstance(v,dict) or not isinstance(v.get("filename"),str) or not isinstance(v.get("folders"),str) for k,v in rules.items()):
             self.store.save("fields",old);raise ValueError("Invalid resource type rules.")
         self.store.save("type_rules",rules)
-        return {"preset":payload,"fields":self.store.get("fields",[]),"type_rules":rules}
+        quality=payload.get("media_quality","best")
+        if quality not in ("best","720p","480p"):quality="best"
+        self.store.save("media_quality",quality)
+        return {"preset":payload,"fields":self.store.get("fields",[]),"type_rules":rules,"media_quality":quality}
     def capture(self,r,part):
         if not self.navigate_state(r.url,r.action):raise RuntimeError("Sign in again or page unavailable")
         content=self.page.evaluate("async () => (await window.idaCapture({removeFrames:false,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false})).content")
         if not content or "<html" not in content.lower():raise RuntimeError("Empty or invalid capture")
         part.write_text(content,encoding="utf-8")
     def transfer(self,r,part):
+        parent=next((p for p in self.store.rows() if p.id==r.parent),None)
+        referer=parent.url if parent else self.page.url
         # Native browser download for attachment/browser-dependent resources is available as fallback.
         try:
-            with self.client(r.url,self.page.url) as c:
+            with self.client(r.url,referer) as c:
                 with c.stream("GET",r.url) as res:
                     res.raise_for_status()
                     kind,ext,_,_=classify(res.headers,str(res.url))
@@ -348,6 +359,9 @@ class Session:
                 except Exception:pass
             ev.value.save_as(str(part))
         if not part.is_file() or not part.stat().st_size:raise RuntimeError("Empty file")
+        if r.kind=="caption":
+            text=part.read_text(encoding="utf-8-sig")
+            if (r.ext=="vtt" and not text.lstrip().startswith("WEBVTT")) or "-->" not in text:raise RuntimeError("Invalid or empty caption track")
         if r.ext=="pdf":
             with part.open("rb") as f:
                 if f.read(5)!=b"%PDF-":raise RuntimeError("Invalid PDF")
@@ -372,7 +386,13 @@ class Session:
                 if not(r.status=="staged" and part.is_file() and digest(part)==r.digest):
                     part.unlink(missing_ok=True)
                     if r.kind=="html":self.capture(r,part)
-                    else:self.transfer(r,part)
+                    elif r.stream:
+                        parent=next((p for p in rows if p.id==r.parent),None)
+                        referer=parent.url if parent else self.page.url
+                        r.media_info=media.assemble(r.url,part,self.ctx.cookies([r.url]),referer,self.useragent,self.stop,self.store.get("media_quality","best"))
+                    else:
+                        self.transfer(r,part)
+                        if r.kind=="media":r.media_info=media.validate(part,self.stop,"audio" if r.mime.startswith("audio/") else "video")
                     if self.stop.is_set():raise InterruptedError("Cancelled")
                     r.digest=digest(part);r.status="staged";self.store.put(r)
                 # Atomic non-overwrite promotion on NTFS or normal POSIX hard-link filesystem.
@@ -385,7 +405,7 @@ class Session:
                 r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
-        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
         self.report("Acquisition stopped" if self.stop.is_set() else "Acquisition finished · "+str(sum(x["status"]=="complete" for x in receipt))+" complete, "+str(sum(x["status"]!="complete" for x in receipt))+" remaining")
         self.store.save("receipt",receipt)
         # Keep run receipt in app state; never overwrite a user file in destination.
