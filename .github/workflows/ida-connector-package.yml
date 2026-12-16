@@ -11,6 +11,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
       PYTHONPATH: .
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ida-external-test-browsers
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,6 +72,8 @@ jobs:
           # The diagnostics harness generates a disposable test extension key using openssl
           # and uses the external test browser. Actual app media tools remain bundled.
           $env:PATH = $oldPath
+          $env:IDA_TEST_BROWSER_PATH = $env:PLAYWRIGHT_BROWSERS_PATH
+          if (!(Get-ChildItem $env:IDA_TEST_BROWSER_PATH -Recurse -Filter chrome.exe)) { throw "External test browser missing" }
           & "$root\IDA-connector-tool.exe" --diagnostics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive qualified private trial
