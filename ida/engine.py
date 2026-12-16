@@ -34,6 +34,34 @@ class Session:
         self.ctx.add_init_script(path=str(FRAMES));self.ctx.add_init_script(path=str(CAPTURE))
         self.page=self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.useragent=self.page.evaluate("navigator.userAgent")
+        self.observed={};self.collecting=False
+        self.page.on("response",self.observe_response)
+    def observe_response(self,response):
+        if not self.collecting:return
+        try:
+            if response.status not in (200,206) or response.request.method!="GET":return
+            h=response.headers;kind,ext,name,mime=classify(h,response.url)
+            if kind not in ("document","archive","media","caption") and "attachment" not in h.get("content-disposition",""):return
+            if ext in ("ts","m4s") or mime=="video/mp2t":return
+            self.observed[response.url]={"url":response.url,"label":name,"media":True,"observed":True}
+        except Exception:pass
+    def navigate_state(self,url,action="",observe=False):
+        self.observed={};self.collecting=observe
+        try:
+            # Force a fresh document even when replaying another state at the same URL.
+            if self.page.url==url:res=self.page.reload(wait_until="domcontentloaded",timeout=30000)
+            else:res=self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
+            if res is not None and not res.ok:raise RuntimeError("Page navigation failed")
+            self.page.wait_for_load_state("load",timeout=20000)
+            if self.page.locator("input[type=password]").count():return False
+            self.expand()
+            if action:
+                loc=self.page.get_by_role("tab",name=action,exact=True)
+                if loc.count()!=1 or not loc.is_visible():raise RuntimeError("Navigation action unavailable")
+                loc.click(timeout=5000)
+            self.page.wait_for_timeout(500)
+            return True
+        finally:self.collecting=False
     def close(self):
         self.ctx.close();self.p.stop();self.store.close()
     def restore(self):
@@ -77,12 +105,25 @@ class Session:
                     if self.page.locator("a[href]").count()!=before:break
             except Exception:continue
     def page_data(self):
-        return self.page.evaluate("""() => ({
+        data=self.page.evaluate("""() => ({
            title:document.title, h1:document.querySelector('h1')?.innerText||document.title,
            h2:document.querySelector('h2')?.innerText||'',h3:document.querySelector('h3')?.innerText||'',
            links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false})),
            embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>({url:e.src,label:e.label||e.srclang||e.tagName,media:true}))
         })""")
+        for frame in self.page.frames:
+            if frame==self.page.main_frame:continue
+            try:
+                extra=frame.evaluate("""() => [...document.querySelectorAll('a[href],video[src],audio[src],source[src],track[src],img[src]')].map(e=>({url:e.href||e.src,label:e.innerText||e.alt||e.label||e.tagName,media:e.tagName!=='A'}))""")
+                for item in extra:data["embedded" if item["media"] else "links"].append(item)
+            except Exception:pass
+        # Only rendered semantic controls, not arbitrary buttons.
+        data["tabs"]=[]
+        for tab in self.page.get_by_role("tab").all():
+            if tab.is_visible() and tab.is_enabled():
+                label=tab.inner_text().strip()
+                if label and tab.get_attribute("aria-selected")!="true" and self.page.get_by_role("tab",name=label,exact=True).count()==1:data["tabs"].append(label)
+        return data
     def discover(self,start,scope,max_pages=100,resume=False):
         rule=re.compile(scope or ".*")
         origin=urlsplit(start).netloc
@@ -98,9 +139,11 @@ class Session:
             self.store.save("frontier",list(queue));self.store.save("seen",list(seen))
         count=0
         while queue and count<max_pages and not self.stop.is_set():
-            url,parent,context,label,embedded=queue[0]
+            url,parent,context,label,embedded,*extra=queue[0]
+            action=extra[0] if extra else ""
+            observed=bool(extra[1]) if len(extra)>1 else False
             # Retain per-parent file occurrences, but visit each page once.
-            key=(url,parent if parent else "")
+            key=(url,parent if parent else "",action)
             if json.dumps(key) in seen:queue.popleft();continue
             count+=1
             try:
@@ -109,34 +152,43 @@ class Session:
                     raise RuntimeError("HTTP "+str(code))
                 kind,ext,name,mime=classify(headers,final)
                 if kind=="html":
-                    if json.dumps((final,"page")) in seen:
+                    page_key=json.dumps((url if urlsplit(url).fragment else final,"page",action))
+                    if page_key in seen:
                         seen.add(json.dumps(key));queue.popleft();checkpoint();continue
-                    response=self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
-                    if not response or not response.ok:raise RuntimeError("Page navigation failed")
-                    if self.page.locator('input[type=password]').count() and self.page.url!=url:
+                    if not self.navigate_state(url,action,True):
                         self.report("Sign in in the browser, then resume discovery.")
                         checkpoint();return self.store.rows()
-                    self.page.wait_for_load_state("load",timeout=20000)
-                    self.expand()
                     final=self.page.url
-                    if json.dumps((final,"page")) not in seen:
+                    page_key=json.dumps((final,"page",action))
+                    if page_key not in seen:
                         data=self.page_data()
-                        uid=identity(final)
-                        row=Resource(uid,final,"html",data["h1"] or name,parent,context,"html",mime,name,metadata={"PageTitle":data["title"],"H1":data["h1"],"H2":data["h2"],"H3":data["h3"]})
+                        uid=identity(final,state=action)
+                        title=data["h1"] or name
+                        if action:title+=" — "+action
+                        row=Resource(uid,final,"html",title,parent,context,"html",mime,name,metadata={"PageTitle":data["title"],"H1":data["h1"],"H2":data["h2"],"H3":data["h3"]},action=action)
                         self.store.put(row)
-                        seen.add(json.dumps((final,"page")))
-                        for item in data["links"]+data["embedded"]:
-                            dest=urldefrag(item["url"])[0];p=urlsplit(dest)
+                        seen.add(page_key)
+                        if not action:
+                            for tab in data["tabs"]:
+                                entry=(final,uid,row.title,tab,False,tab,False)
+                                queue.append(entry)
+                        candidates=data["links"]+data["embedded"]+list(self.observed.values())
+                        added=set()
+                        for item in candidates:
+                            dest=item["url"];p=urlsplit(dest)
+                            # Retain conventional SPA hash routes, drop ordinary anchor fragments.
+                            if p.fragment and not p.fragment.startswith(("/","!")):dest=urldefrag(dest)[0];p=urlsplit(dest)
                             if p.scheme not in ("http","https") or dest==final:continue
                             if not item["media"] and (p.netloc!=origin or not rule.search(p.path)):continue
-                            if json.dumps((dest,"page")) in seen:continue
-                            entry=(dest,uid,row.title,item["label"],item["media"])
-                            if json.dumps((dest,uid)) not in seen and list(entry) not in queue and entry not in queue:queue.append(entry)
+                            if json.dumps((dest,"page","")) in seen or dest in added:continue
+                            added.add(dest)
+                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")))
+                            if json.dumps((dest,uid,"")) not in seen and list(entry) not in queue and entry not in queue:queue.append(entry)
                 else:
                     uid=identity(url,parent)
                     # Segmented media are visible but not falsely offered as playable files in P1.
                     unsupported=ext in ("m3u8","mpd")
-                    self.store.put(Resource(uid,url,kind,label or name,parent,context,ext,mime,name,"unsupported" if unsupported else "discovered","Stream assembly is pending P3" if unsupported else "",not unsupported))
+                    self.store.put(Resource(uid,url,kind,label or name,parent,context,ext,mime,name,"unsupported" if unsupported else "discovered","Stream assembly is pending P3" if unsupported else "",not unsupported,observed=observed))
             except Exception as e:
                 uid=identity(url,parent)
                 self.store.put(Resource(uid,url,"unknown",label or "Unavailable resource",parent,context,status="unreachable",message=type(e).__name__+": discovery failed",selected=False))
@@ -172,9 +224,7 @@ class Session:
         r=byid.get(rid)
         if r and r.kind!="html":r=byid.get(r.parent)
         if not r or r.kind!="html":raise ValueError("Select a discovered webpage first.")
-        resp=self.page.goto(r.url,wait_until="load",timeout=30000)
-        if not resp or not resp.ok:raise ValueError("Representative page is not available.")
-        self.expand()
+        if not self.navigate_state(r.url,r.action):raise ValueError("Representative page is not available.")
         self.page.evaluate("""() => {
           window.idaPicked=null;
           let old=null, outline='';
@@ -223,9 +273,7 @@ class Session:
             if r.kind!="html" or r.status=="unreachable":continue
             values={};issues={}
             try:
-                resp=self.page.goto(r.url,wait_until="load",timeout=30000)
-                if not resp or not resp.ok or self.page.locator("input[type=password]").count():raise RuntimeError("Page unavailable")
-                self.expand()
+                if not self.navigate_state(r.url,r.action):raise RuntimeError("Page unavailable")
                 for rule in rules:
                     name=rule["name"];loc=self.page.locator(rule["selector"])
                     try:
@@ -261,9 +309,7 @@ class Session:
             self.store.save("fields",old);raise ValueError("Invalid metadata rule in preset.")
         return {"preset":payload,"fields":self.store.get("fields",[])}
     def capture(self,r,part):
-        res=self.page.goto(r.url,wait_until="load",timeout=35000)
-        if not res or not res.ok or self.page.locator("input[type=password]").count():raise RuntimeError("Sign in again or page unavailable")
-        self.expand()
+        if not self.navigate_state(r.url,r.action):raise RuntimeError("Sign in again or page unavailable")
         content=self.page.evaluate("async () => (await window.idaCapture({removeFrames:false,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false})).content")
         if not content or "<html" not in content.lower():raise RuntimeError("Empty or invalid capture")
         part.write_text(content,encoding="utf-8")
@@ -326,7 +372,7 @@ class Session:
                 r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
-        receipt=[{"source":public_url(r.url),"id":r.id,"parent":r.parent,"type":r.kind,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
         self.store.save("receipt",receipt)
         # Keep run receipt in app state; never overwrite a user file in destination.
         (self.state/"receipt.json").write_text(json.dumps(receipt,indent=2,ensure_ascii=False),encoding="utf-8")

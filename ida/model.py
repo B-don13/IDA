@@ -48,6 +48,8 @@ class Resource:
     digest:str=""
     metadata:dict=None
     issues:dict=None
+    action:str=""
+    observed:bool=False
     def fields(self):
         return {"Title":self.title,"Parent":self.context or self.title,"ParentTitle":self.context or self.title,"ContentTitle":self.title if self.kind=="html" else self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
 

@@ -48,6 +48,8 @@ class Site(BaseHTTPRequestHandler):
         if path=='/api/more': return self.send(200,json.dumps({'href':'/lesson/where','title':'02 - WHERE clause'}),'application/json')
         if path=='/course/relationships/': return self.send(200,html('SQL Mastery','Relationships','<details><summary>Show lessons</summary><a href="/lesson/joins">01 - Inner joins</a></details>'))
         if path.startswith('/lesson/') and path.split('/')[-1] in LESSONS: return self.send(200,lesson(path.split('/')[-1]))
+        if path=='/state/':return self.send(200,html("Interactive manual","Interactive manual",'''<div role="tablist"><button role="tab" aria-selected="true" onclick="change(this,'Overview')">Overview</button><button role="tab" aria-selected="false" onclick="change(this,'Exercises')">Exercises</button></div><p id="panel">Overview content</p><script>function change(b,n){document.querySelectorAll('[role=tab]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));document.querySelector('#panel').textContent=n+' content';if(n==='Exercises')fetch('/state/hidden-document').then(r=>r.arrayBuffer()).then(()=>document.querySelector('#panel').textContent+=' ready')}</script>'''))
+        if path=='/state/hidden-document':return self.send(200,(BASE/'notes-1.pdf').read_bytes(),'application/pdf',{'Content-Disposition':'attachment; filename="hidden-document.pdf"'})
         if path=='/style.css': return self.send(200,CSS,'text/css')
         if path=='/diagram.svg': return self.send(200,(BASE/'diagram.svg').read_bytes(),'image/svg+xml')
         if path in ['/files/notes/1','/files/notes/2']:

@@ -106,6 +106,27 @@ def test(app,label,url,scope,auth=False):
                 page.goto((OUT/label/r.path).as_uri())
                 check(label+" offline "+r.title,r.title in page.locator("body").inner_text())
         b.close()
+def state_test(app,root):
+    label="states";w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        w.url.setText(root+"/state/");w.scope.setText(r"^/state/");w.dest.setText(str(OUT/label))
+        rows=click(app,w,w.discover,"discover")
+        page=next(r for r in rows if r.action=="Exercises")
+        doc=next(r for r in rows if r.ext=="pdf")
+        check("same-URL tab discovered as separate page identity",len([r for r in rows if r.kind=="html"])==2 and page.parent)
+        check("network-only PDF discovered and associated with tab",doc.parent==page.id and doc.observed)
+        chosen={page.id,doc.id}
+        for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
+        rows=click(app,w,w.preview,"preview")
+        rows=click(app,w,w.acquire,"acquire")
+        done=[r for r in rows if r.status=="complete"]
+        check("selected tab and network resource acquired",len(done)==2)
+        saved=next(r for r in done if r.ext=="html")
+        check("network document exact bytes",digest(OUT/label/next(r.path for r in done if r.ext=="pdf"))==digest(BASE/"notes-1.pdf"))
+    finally:w.close();app.processEvents()
+    with sync_playwright() as p:
+        b=p.chromium.launch(headless=True);c=b.new_context(offline=True);pge=c.new_page();pge.goto((OUT/label/saved.path).as_uri())
+        check("offline capture replays selected SPA tab", "Exercises content ready" in pge.locator("body").inner_text());b.close()
 def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
@@ -113,11 +134,12 @@ def main():
     try:
         test(app,"fixture",f"http://127.0.0.1:{server.server_port}/course/",r"^/(?:course/|lesson/|files/|media/)",True)
         test(app,"public","https://www.rfc-editor.org/info/rfc9110/",r"^/(?:info/rfc9110/?|rfc/rfc9110\.(?:html|pdf|txt))$")
+        state_test(app,f"http://127.0.0.1:{server.server_port}")
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close()
-        for label in ("fixture","public"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0
