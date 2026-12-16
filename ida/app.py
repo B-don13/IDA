@@ -9,12 +9,12 @@ from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFor
 from .engine import Session
 class Worker(QThread):
     ready=Signal(object);done=Signal(str,object);failed=Signal(str);progress=Signal(str,object)
-    def __init__(self,state,headless):
-        super().__init__();self.state=state;self.headless=headless;self.queue=Queue();self.cancel=Event()
+    def __init__(self,state,headless,session_factory=Session):
+        super().__init__();self.state=state;self.headless=headless;self.session_factory=session_factory;self.queue=Queue();self.cancel=Event()
     def run(self):
         session=None
         try:
-            session=Session(self.state,self.headless,lambda text,rows:self.progress.emit(text,rows))
+            session=self.session_factory(self.state,self.headless,lambda text,rows:self.progress.emit(text,rows))
             session.stop=self.cancel
             self.ready.emit(session.restore())
             while True:
@@ -30,8 +30,8 @@ class Worker(QThread):
             if session:session.close()
 
 class Window(QWidget):
-    def __init__(self,state,headless=False):
-        super().__init__();self.setWindowTitle("IDA | Information Discovery & Acquisition");self.resize(1180,760)
+    def __init__(self,state,headless=False,session_factory=Session,connector_trial=False):
+        super().__init__();self.connector_trial=connector_trial;self.setWindowTitle("IDA | Information Discovery & Acquisition");self.resize(1180,760)
         self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None;self.keep_selection=None;self.fields=[]
         v=QVBoxLayout(self);v.setContentsMargins(22,18,22,18);v.setSpacing(12)
         title=QLabel("Information Discovery & Acquisition");title.setObjectName("heading");v.addWidget(title)
@@ -78,7 +78,7 @@ class Window(QWidget):
         self.activity=QProgressBar();self.activity.setRange(0,0);self.activity.setTextVisible(False);self.activity.setMaximumHeight(7);v.addWidget(self.activity)
         r=QHBoxLayout();self.status=QLabel("Starting browser…");self.status.setWordWrap(True);self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");self.receipt=QPushButton("Export receipt");r.addWidget(self.status,1);r.addWidget(self.receipt);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
         self.setStyleSheet("QWidget{font-size:13px} QLabel#heading{font-size:23px;font-weight:600} QPushButton{padding:8px 12px} QLineEdit{padding:6px} QTreeWidget{padding:3px} QHeaderView::section{padding:7px;font-weight:600}")
-        self.worker=Worker(state,headless);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
+        self.worker=Worker(state,headless,session_factory);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
         self.open.clicked.connect(lambda:self.submit("open",self.url.text()))
         self.discover.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),False))
         self.resume.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),True))
@@ -93,6 +93,8 @@ class Window(QWidget):
         self.receipt.clicked.connect(self.save_receipt)
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter);self.kind_filter.currentTextChanged.connect(lambda _:self.apply_filter(self.filter.text()));self.tree.itemChanged.connect(lambda *_:self.update_summary())
+        if connector_trial:
+            self.setWindowTitle("IDA — Browser connector trial");self.open.setText("Open in connected browser");self.url.setPlaceholderText("Leave blank to use connected tab")
         self.controls(False)
     def show_type_rule(self,*args):
         rule=self.type_rules.get(self.type_kind.currentText(),{})
@@ -125,6 +127,8 @@ class Window(QWidget):
         self.cancel.setEnabled(not enabled);self.quality.setEnabled(enabled)
         for w in (self.url,self.scope,self.limit,self.dest,self.browse,self.filename,self.folders,self.advanced,self.type_panel,self.tree,self.variable,self.insert_filename,self.insert_folder,self.filter,self.kind_filter):w.setEnabled(enabled)
         self.activity.setVisible(not enabled)
+        if self.connector_trial:
+            for w in (self.resume,self.pick,self.evaluate,self.savefield,self.savepreset,self.loadpreset,self.quality,self.limit):w.setEnabled(False)
     def started(self,data):
         self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
         settings=data["discovery"]
@@ -133,7 +137,7 @@ class Window(QWidget):
         if data["templates"]:self.filename.setText(data["templates"]["filename"]);self.folders.setText(data["templates"]["folders"])
         self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text()) if data["destination"] else None
         self.quality.blockSignals(True);self.quality.setCurrentText(data.get("media_quality","best"));self.quality.blockSignals(False)
-        self.controls(True);self.status.setText("Browser ready · "+str(data["pending"])+" pending")
+        self.controls(True);self.status.setText("Connector trial · connect a browser tab, then Discover" if self.connector_trial else "Browser ready · "+str(data["pending"])+" pending")
     def start_acquire(self):
         if getattr(self,"preview_config",None)!=(self.dest.text(),self.filename.text(),self.folders.text()):
             self.status.setText("Preview the current destination and naming rules first.")

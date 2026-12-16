@@ -1,0 +1,53 @@
+name: IDA desktop browser connector trial
+on:
+  push:
+    branches: [research/browser-connector-feasibility]
+    paths: ["ida/connector_trial.py", "ida/app.py", "research/connector/desktop-extension/**", "research/connector/bridge_host.py", "research/connector/run_desktop.py", ".github/workflows/ida-connector-desktop.yml"]
+  workflow_dispatch:
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    env:
+      PYTHONPATH: .
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r requirements.txt
+      - run: npm install
+      - run: npm run build:capture
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libegl1 libxkbcommon-x11-0 fonts-dejavu-core
+          python -m playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: |
+          python -m playwright install chromium
+          python -m pip install pyinstaller==6.16.0
+          python -m PyInstaller --noconfirm --onefile --console --name IDA-connector-trial-host research/connector/bridge_host.py
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python research/connector/run_desktop.py
+      - if: runner.os == 'Windows'
+        run: python research/connector/run_desktop.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: connector-desktop-${{ matrix.os }}
+          path: connector-desktop-evidence/

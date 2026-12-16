@@ -2,7 +2,7 @@ name: IDA browser connector feasibility
 on:
   push:
     branches: [research/browser-connector-feasibility]
-    paths: ["research/connector/**", ".github/workflows/ida-connector-feasibility.yml"]
+    paths: ["research/connector/manifest.json", "research/connector/probe.html", "research/connector/probe.js", "research/connector/host.py", "research/connector/run_probe.py", ".github/workflows/ida-connector-feasibility.yml"]
   workflow_dispatch:
 jobs:
   probe:

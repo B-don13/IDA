@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "IDA Browser Connector Trial",
+  "version": "0.0.2",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads",
+    "nativeMessaging",
+    "tabs"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "action": {
+    "default_title": "Connect this tab to IDA"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
