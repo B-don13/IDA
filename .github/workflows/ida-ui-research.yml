@@ -1,0 +1,33 @@
+name: IDA integrated UI and capture research
+on:
+  push:
+    branches:
+      - research/integrated-ui-capture
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install research dependencies
+        run: |
+          python -m pip install playwright==1.56.0 PySide6-Essentials==6.8.3
+          python -m playwright install --with-deps chromium
+          npm install --no-save single-file-core@1.29.2 esbuild@0.25.12
+          npx esbuild research/capture.js --bundle --format=iife --outfile=research/capture.bundle.js
+      - name: Run real UI to browser to offline HTML
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: .
+        run: python research/ui_capture_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-ui-capture-research
+          path: ui-evidence/
