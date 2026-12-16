@@ -1,0 +1,91 @@
+name: IDA specialist acquisition qualification (research only)
+on:
+  push:
+    branches: [research/specialist-interop-qualification]
+    paths: ['.github/workflows/ida-specialist-acquisition-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  acquisition:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Obtain exact released FluxDown CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'fluxdown-cli.zip'
+          Invoke-WebRequest -Uri 'https://github.com/zerx-lab/FluxDown/releases/download/v0.6.14/FluxDown-CLI-0.6.14-windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6ba06810e990131d3f7da0b63781c4963c5151551701f967ce075b54b10b94c7') { throw 'FluxDown archive digest mismatch' }
+          Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'fluxdown-cli') -Force
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'fluxdown-cli') -Recurse -Filter '*.exe' | Select-Object Name,Length
+      - name: Test named ordinary files and unprotected media on synthetic login
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, http.cookiejar, json, os, shutil, subprocess, tempfile, threading, urllib.parse, urllib.request
+          from pathlib import Path
+          from fixture_site import make_server, BASE
+          server=make_server()
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin=f"http://127.0.0.1:{server.server_port}"
+          cli=next((Path(os.environ["RUNNER_TEMP"])/"fluxdown-cli").rglob("fluxdown.exe"))
+          jar=http.cookiejar.CookieJar()
+          client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+          with client.open(origin+"/login",urllib.parse.urlencode({"username":"ida-test","password":"ida-test"}).encode(),timeout=10) as r:
+              assert "SQL Mastery course" in r.read().decode()
+          # Synthetic fixture account only. No real browser profile or account credentials.
+          session="; ".join(f"{c.name}={c.value}" for c in jar)
+          assert session
+          report={}
+          def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          def run(root,rel,url,expected=None,auth=True):
+              dest=root/rel
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              args=[str(cli),"add",origin+url,"--local","--dir",str(dest.parent),"--out",dest.name]
+              if auth: args+=["--cookies",session]
+              if expected: args+=["--checksum","sha256="+digest(expected)]
+              proc=subprocess.run(args,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=100)
+              files=[{"name":p.name,"bytes":p.stat().st_size,"sha256":digest(p)} for p in dest.parent.iterdir() if p.is_file()]
+              return {"exit_code":proc.returncode,"expected_path_exists":dest.is_file(),"exact_original":dest.is_file() and expected is not None and digest(dest)==digest(expected),"files":files,"output_tail":(proc.stdout+proc.stderr)[-600:].replace(session,"[synthetic cookie]")}
+          with tempfile.TemporaryDirectory(prefix="ida-fluxdown-qualification-") as tmp:
+              root=Path(tmp)
+              cases=[
+                  ("pdf1","01 Retrieving data/01 SELECT/notes.pdf","/files/notes/1",BASE/"notes-1.pdf",True),
+                  ("pdf2","01 Retrieving data/02 WHERE/notes.pdf","/files/notes/2",BASE/"notes-2.pdf",True),
+                  ("office","02 Relationships/01 Inner joins/practice.docx","/files/practice",BASE/"practice.docx",True),
+                  ("direct_media","01 Retrieving data/01 SELECT/lesson.mp4","/media/lesson.mp4",BASE/"lesson.mp4",True),
+                  ("caption","01 Retrieving data/01 SELECT/lesson.en.vtt","/media/caption.vtt",BASE/"caption.vtt",True),
+                  ("unauthenticated","denied/notes.pdf","/files/notes/1",BASE/"notes-1.pdf",False),
+                  ("hls","01 Retrieving data/02 WHERE/lesson.mp4","/media/hls/index.m3u8",None,True),
+              ]
+              for name,rel,url,expected,auth in cases:
+                  try:
+                      report[name]=run(root,rel,url,expected,auth)
+                      if name=="hls":
+                          files=[p for p in (root/rel).parent.iterdir() if p.is_file() and p.suffix.lower() in {".mp4",".ts",".mkv"}]
+                          ffprobe=shutil.which("ffprobe")
+                          ffmpeg=shutil.which("ffmpeg")
+                          report[name]["ffprobe_available"]=bool(ffprobe)
+                          report[name]["ffmpeg_available"]=bool(ffmpeg)
+                          if files and ffprobe:
+                              m=files[0]
+                              pr=subprocess.run([ffprobe,"-v","error","-show_entries","stream=codec_type,codec_name:format=duration","-of","json",str(m)],capture_output=True,text=True,timeout=20)
+                              report[name]["probe_exit"]=pr.returncode
+                              if pr.returncode==0: report[name]["probe"]=json.loads(pr.stdout)
+                              if ffmpeg:
+                                  dec=subprocess.run([ffmpeg,"-v","error","-i",str(m),"-f","null","-"],capture_output=True,text=True,timeout=30)
+                                  report[name]["full_decode_exit"]=dec.returncode
+                  except Exception as e: report[name]={"error_type":type(e).__name__,"error":str(e)[:600].replace(session,"[synthetic cookie]")}
+                  print("QUALIFICATION_CASE",name,json.dumps(report[name],sort_keys=True),flush=True)
+              print("QUALIFICATION_REPORT",json.dumps(report,sort_keys=True),flush=True)
+          server.shutdown()
+          # Job execution success is not application qualification; inspect each recorded output.
+          '@ | Set-Content -Encoding utf8 specialist_acquisition_probe.py
+          python specialist_acquisition_probe.py
