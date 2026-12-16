@@ -152,7 +152,7 @@ def media_test(app,root,auth=False):
             mp4=next(r for r in rows if r.kind=="media" and r.ext=="mp4")
             caption=next(r for r in rows if r.kind=="caption" and (r.language=="en" or "English" in r.title))
             chosen={mp4.id,caption.id}
-            check("public embedded source and English captions discovered",mp4.parent==caption.parent)
+            check("public embedded source and English captions discovered",mp4.parent==caption.parent and mp4.media_group==caption.media_group and bool(mp4.media_group))
         for item in w.items():item.setCheckState(0,Qt.CheckState.Checked if item.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
         rows=click(app,w,w.preview,"preview")
         rows=click(app,w,w.acquire,"acquire")
@@ -165,6 +165,33 @@ def media_test(app,root,auth=False):
             check("caption original hash preserved",digest(OUT/label/next(r.path for r in done if r.ext=="vtt"))==digest(BASE/"caption.vtt"))
         else:check("real open media duration verified",abs(next(r.media_info["duration"] for r in done if r.kind=="media")-120)<1)
         w.grab().save(str(OUT/(label+"-complete.png")))
+    finally:w.close();app.processEvents()
+def recovery_test(app,root):
+    label="recovery";w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        w.url.setText(root+"/recovery/");w.scope.setText(r"^/recovery/");w.dest.setText(str(OUT/label))
+        rows=click(app,w,w.discover,"discover")
+        quick=next(r for r in rows if r.ext=="txt");slow=next(r for r in rows if r.ext=="bin")
+        for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole)==quick.id else Qt.CheckState.Unchecked)
+        rows=click(app,w,w.preview,"preview");rows=click(app,w,w.acquire,"acquire")
+        quick=next(r for r in rows if r.id==quick.id);slow=next(r for r in rows if r.id==slow.id)
+        qpath=OUT/label/quick.path;original=digest(qpath)
+        check("recovery baseline file acquired",quick.status=="complete")
+        for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole) in (quick.id,slow.id) else Qt.CheckState.Unchecked)
+        QTest.mouseClick(w.acquire,Qt.MouseButton.LeftButton)
+        target=OUT/label/slow.path;part=target.with_name("."+target.name+"."+slow.id+".part")
+        wait(app,lambda:part.exists() and part.stat().st_size>0,w)
+        check("stream transfer demonstrably active before Stop",part.stat().st_size>0 and not target.exists())
+        QTest.mouseClick(w.cancel,Qt.MouseButton.LeftButton);wait(app,lambda:w.last and w.last[0]=="acquire",w)
+        rows=w.last[1]
+        check("mid-transfer cancellation leaves no misleading completed file",next(r for r in rows if r.id==slow.id).status=="cancelled" and not target.exists() and not part.exists())
+        check("successful file survives cancellation",digest(qpath)==original)
+        rows=click(app,w,w.acquire,"acquire")
+        check("retry completes interrupted resource",next(r for r in rows if r.id==slow.id).status=="complete" and target.read_bytes()==b'IDA recovery test\n'*65536)
+        check("retry preserves successful resource",digest(qpath)==original)
+        exported=OUT/"portable-receipt.json"
+        w.submit("export_receipt",str(exported));wait(app,lambda:w.last and w.last[0]=="export_receipt",w)
+        check("portable receipt actual file hashes",all(digest(OUT/label/r["path"])==r["sha256"] for r in json.loads(exported.read_text()) if r["status"]=="complete"))
     finally:w.close();app.processEvents()
 def main():
     app=QApplication(sys.argv)
@@ -179,11 +206,12 @@ def main():
         state_test(app,f"http://127.0.0.1:{server.server_port}")
         media_test(app,f"http://127.0.0.1:{server.server_port}",True)
         media_test(app,"https://iandevlin.github.io/mdn/video-player-with-captions/video-with-captions.html")
+        recovery_test(app,f"http://127.0.0.1:{server.server_port}")
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close();dash.cleanup()
-        for label in ("fixture","public","states","media-fixture","media-public"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states","media-fixture","media-public","recovery"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0

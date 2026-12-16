@@ -115,7 +115,13 @@ class Session:
            title:document.title, h1:document.querySelector('h1')?.innerText||document.title,
            h2:document.querySelector('h2')?.innerText||'',h3:document.querySelector('h3')?.innerText||'',
            links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false})),
-           embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>({url:e.src,label:e.label||e.srclang||e.tagName,media:true,language:e.srclang||""}))
+           embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>{
+               const player=e.closest('video,audio');const index=[...document.querySelectorAll('video,audio')].indexOf(player);
+               const group=player?(player.tagName==='AUDIO'?'Audio ':'Video ')+(index+1):'';
+               const format=(e.getAttribute('type')||e.src.split('?')[0].split('.').pop()).replace(/^(video|audio)\//,'').toUpperCase();
+               return {url:e.src,label:e.tagName==='TRACK'?(e.label||e.srclang||'Captions'):(group||'Media')+' - '+format,
+                   media:true,language:e.srclang||"",group:group,duration:player&&Number.isFinite(player.duration)&&player.duration>0?player.duration:null};
+           })
         })""")
         for frame in self.page.frames:
             if frame==self.page.main_frame:continue
@@ -149,6 +155,8 @@ class Session:
             action=extra[0] if extra else ""
             observed=bool(extra[1]) if len(extra)>1 else False
             language=extra[2] if len(extra)>2 else ""
+            group=extra[3] if len(extra)>3 else ""
+            duration=extra[4] if len(extra)>4 else None
             # Retain per-parent file occurrences, but visit each page once.
             key=(url,parent if parent else "",action)
             if json.dumps(key) in seen:queue.popleft();continue
@@ -189,13 +197,13 @@ class Session:
                             if not item["media"] and (p.netloc!=origin or not rule.search(p.path)):continue
                             if json.dumps((dest,"page","")) in seen or dest in added:continue
                             added.add(dest)
-                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""))
+                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""),item.get("group",""),item.get("duration"))
                             if json.dumps((dest,uid,"")) not in seen and list(entry) not in queue and entry not in queue:queue.append(entry)
                 else:
                     uid=identity(url,parent)
                     stream=ext if ext in ("m3u8","mpd") else ""
                     unsupported=bool(stream and not media.tools_available())
-                    self.store.put(Resource(uid,url,kind,label or name,parent,context,"mp4" if stream else ext,mime,name,"unsupported" if unsupported else "discovered","FFmpeg runtime missing" if unsupported else ("Assembled MP4" if stream else ""),not unsupported,observed=observed,stream=stream,language=language))
+                    self.store.put(Resource(uid,url,kind,label or name,parent,context,"mp4" if stream else ext,mime,name,"unsupported" if unsupported else "discovered","FFmpeg runtime missing" if unsupported else ("Assembled MP4" if stream else ""),not unsupported,observed=observed,stream=stream,language=language,media_group=group,expected_duration=duration))
             except Exception as e:
                 uid=identity(url,parent)
                 self.store.put(Resource(uid,url,"unknown",label or "Unavailable resource",parent,context,status="unreachable",message=type(e).__name__+": discovery failed",selected=False))
@@ -227,7 +235,7 @@ class Session:
         return {"type_rules":rules}
     def define_field(self,name,selector,mode,attribute,fallback):
         name=name.strip();selector=selector.strip();attribute=attribute.strip()
-        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate","Language"}
+        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate","Language","MediaGroup"}
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or name in reserved:raise ValueError("Use a new variable name (letters, digits, underscore).")
         if not selector or mode not in ("text","attribute") or (mode=="attribute" and not attribute):raise ValueError("Choose a selector and, for attribute mode, its attribute name.")
         rule={"name":name,"selector":selector,"mode":mode,"attribute":attribute,"fallback":fallback.strip() or "Unknown"}
@@ -330,6 +338,11 @@ class Session:
         if quality not in ("best","720p","480p"):quality="best"
         self.store.save("media_quality",quality)
         return {"preset":payload,"fields":self.store.get("fields",[]),"type_rules":rules,"media_quality":quality}
+    def export_receipt(self,path):
+        receipt=self.store.get("receipt",[])
+        if not receipt:raise ValueError("Acquire at least one resource first.")
+        with Path(path).open("x",encoding="utf-8") as f:json.dump(receipt,f,indent=2,ensure_ascii=False)
+        return {"exported":str(path)}
     def capture(self,r,part):
         if not self.navigate_state(r.url,r.action):raise RuntimeError("Sign in again or page unavailable")
         content=self.page.evaluate("async () => (await window.idaCapture({removeFrames:false,blockScripts:true,blockVideos:true,blockAudios:true,removeHiddenElements:false})).content")
@@ -392,7 +405,7 @@ class Session:
                         r.media_info=media.assemble(r.url,part,self.ctx.cookies([r.url]),referer,self.useragent,self.stop,self.store.get("media_quality","best"))
                     else:
                         self.transfer(r,part)
-                        if r.kind=="media":r.media_info=media.validate(part,self.stop,"audio" if r.mime.startswith("audio/") else "video")
+                        if r.kind=="media":r.media_info=media.validate(part,self.stop,"audio" if r.mime.startswith("audio/") else "video",r.expected_duration)
                     if self.stop.is_set():raise InterruptedError("Cancelled")
                     r.digest=digest(part);r.status="staged";self.store.put(r)
                 # Atomic non-overwrite promotion on NTFS or normal POSIX hard-link filesystem.
@@ -400,14 +413,15 @@ class Session:
                 else:os.link(part,target);part.unlink()
                 r.status="complete";r.message="";self.store.put(r)
             except Exception as e:
-                if r.status!="staged":part.unlink(missing_ok=True)
-                r.status="cancelled" if isinstance(e,InterruptedError) else "failed"
+                if r.status!="staged":
+                    part.unlink(missing_ok=True)
+                    r.status="cancelled" if isinstance(e,InterruptedError) else "failed"
                 r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
-        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
         self.report("Acquisition stopped" if self.stop.is_set() else "Acquisition finished · "+str(sum(x["status"]=="complete" for x in receipt))+" complete, "+str(sum(x["status"]!="complete" for x in receipt))+" remaining")
         self.store.save("receipt",receipt)
-        # Keep run receipt in app state; never overwrite a user file in destination.
-        (self.state/"receipt.json").write_text(json.dumps(receipt,indent=2,ensure_ascii=False),encoding="utf-8")
+        receipt_path=self.state/"receipt.json";tmp=receipt_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(receipt,indent=2,ensure_ascii=False),encoding="utf-8");os.replace(tmp,receipt_path)
         return self.store.rows()

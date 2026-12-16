@@ -69,7 +69,7 @@ class Window(QWidget):
         for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
         r.addWidget(self.filter,1);v.addLayout(r)
         self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setMinimumHeight(220);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
-        r=QHBoxLayout();self.status=QLabel("Starting browser…");self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");r.addWidget(self.status,1);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
+        r=QHBoxLayout();self.status=QLabel("Starting browser…");self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");self.receipt=QPushButton("Export receipt");r.addWidget(self.status,1);r.addWidget(self.receipt);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
         self.setStyleSheet("QWidget{font-size:13px} QLabel#heading{font-size:23px;font-weight:600} QPushButton{padding:8px 12px} QLineEdit{padding:6px} QTreeWidget{padding:3px} QHeaderView::section{padding:7px;font-weight:600}")
         self.worker=Worker(state,headless);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
         self.open.clicked.connect(lambda:self.submit("open",self.url.text()))
@@ -83,6 +83,7 @@ class Window(QWidget):
         self.savepreset.clicked.connect(self.save_preset)
         self.loadpreset.clicked.connect(self.load_preset)
         self.quality.currentTextChanged.connect(lambda value:self.submit("set_media_quality",value) if not self.busy else None)
+        self.receipt.clicked.connect(self.save_receipt)
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
         self.controls(False)
@@ -95,6 +96,9 @@ class Window(QWidget):
         item=self.tree.currentItem()
         if not item:self.status.setText("Select a representative webpage in the tree.");return
         self.submit("pick_field",item.data(0,Qt.ItemDataRole.UserRole),self.field_name.text(),self.field_mode.currentText(),self.field_attribute.text(),self.field_fallback.text())
+    def save_receipt(self):
+        path,_=QFileDialog.getSaveFileName(self,"Save acquisition receipt",str(Path(self.dest.text())/"IDA-receipt.json"),"JSON receipt (*.json)")
+        if path:self.submit("export_receipt",path)
     def save_preset(self):
         path,_=QFileDialog.getSaveFileName(self,"Save website preset","","IDA preset (*.json)")
         if path:self.submit("export_preset",path,self.scope.text(),self.filename.text(),self.folders.text())
@@ -106,7 +110,7 @@ class Window(QWidget):
         if path:self.dest.setText(path)
     def controls(self,enabled):
         self.busy=not enabled
-        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save):w.setEnabled(enabled)
+        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save,self.receipt):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled);self.quality.setEnabled(enabled)
     def started(self,data):
         self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
@@ -138,7 +142,8 @@ class Window(QWidget):
         if cmd=="import_preset":
             p=value["preset"];self.scope.setText(p["scope"]);self.filename.setText(p["filename"]);self.folders.setText(p["folders"])
         if cmd=="preview":self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text())
-        if cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
+        if cmd=="export_receipt":self.status.setText("Receipt exported")
+        elif cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
         self.keep_selection=None;self.controls(True)
     def failed(self,msg):
         self.keep_selection=None;self.error=msg;self.status.setText(msg);self.controls(True)
@@ -148,7 +153,7 @@ class Window(QWidget):
         self.rows=rows;self.tree.clear();items={}
         for r in rows:
             item=QTreeWidgetItem([r.title,r.kind,r.path,r.status]);item.setData(0,Qt.ItemDataRole.UserRole,r.id)
-            item.setToolTip(0,(r.message or r.title)+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if (r.id in self.keep_selection if self.keep_selection is not None else r.selected) else Qt.CheckState.Unchecked)
+            item.setToolTip(0,(r.message or r.title)+("\n"+r.media_group if r.media_group else "")+("\nAssembled from "+r.stream.upper() if r.stream else "")+("\nLanguage: "+r.language if r.language else "")+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if (r.id in self.keep_selection if self.keep_selection is not None else r.selected) else Qt.CheckState.Unchecked)
             if r.status in ("unsupported","unreachable"):item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             items[r.id]=item
         for r in rows:

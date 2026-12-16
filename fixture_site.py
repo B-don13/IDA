@@ -48,6 +48,17 @@ class Site(BaseHTTPRequestHandler):
         if path=='/api/more': return self.send(200,json.dumps({'href':'/lesson/where','title':'02 - WHERE clause'}),'application/json')
         if path=='/course/relationships/': return self.send(200,html('SQL Mastery','Relationships','<details><summary>Show lessons</summary><a href="/lesson/joins">01 - Inner joins</a></details>'))
         if path.startswith('/lesson/') and path.split('/')[-1] in LESSONS: return self.send(200,lesson(path.split('/')[-1]))
+        if path=='/recovery/':return self.send(200,html("Recovery tests","Recovery tests",'<a href="/recovery/quick.txt">Quick file</a><a href="/recovery/slow.bin">Slow file</a>'))
+        if path=='/recovery/quick.txt':return self.send(200,b'Known good original file','text/plain')
+        if path=='/recovery/slow.bin':
+            import time
+            payload=b'IDA recovery test\n'*65536
+            self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Length',str(len(payload)));self.end_headers()
+            try:
+                for offset in range(0,len(payload),8192):
+                    self.wfile.write(payload[offset:offset+8192]);self.wfile.flush();time.sleep(.02)
+            except (BrokenPipeError,ConnectionResetError):pass
+            return
         if path=='/media-test/':return self.send(200,html("Media tests","Media tests",'''<video src="/media/lesson.mp4" controls><track kind="captions" srclang="en" label="English" src="/media/caption.vtt"></video><video controls><source src="/media/hls/index.m3u8" type="application/vnd.apple.mpegurl"></video><video controls><source src="/dash/manifest.mpd" type="application/dash+xml"></video>'''))
         if path.startswith('/dash/'):
             name=path.rsplit('/',1)[-1]
