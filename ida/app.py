@@ -3,7 +3,7 @@ import sys,os
 from pathlib import Path
 from queue import Queue
 from threading import Event
-from PySide6.QtCore import QThread,Signal,Qt
+from PySide6.QtCore import QThread,Signal,Qt,QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLineEdit,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
 from .engine import Session
@@ -185,4 +185,22 @@ def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
     state=Path(os.environ.get("LOCALAPPDATA",Path.home()/".local"/"share"))/"IDA"
-    w=Window(state);w.show();return app.exec()
+    from . import __version__
+    smoke=None
+    if "--smoke" in sys.argv:
+        smoke=Path(sys.argv[sys.argv.index("--smoke")+1]).resolve()
+        smoke.mkdir(parents=True,exist_ok=True)
+        state=smoke/"state"
+    w=Window(state);w.setWindowTitle("IDA "+__version__+" | Information Discovery & Acquisition");w.show()
+    if smoke:
+        import time,json
+        started=time.monotonic()
+        def inspect():
+            if w.busy and not w.error and time.monotonic()-started<90:
+                QTimer.singleShot(100,inspect);return
+            ok=not w.busy and not w.error and w.status.text().startswith("Browser ready")
+            w.grab().save(str(smoke/"native-startup.png"))
+            (smoke/"startup.json").write_text(json.dumps({"pass":bool(ok),"version":__version__,"status":w.status.text()},indent=2),encoding="utf-8")
+            w.close();app.exit(0 if ok else 1)
+        QTimer.singleShot(100,inspect)
+    return app.exec()

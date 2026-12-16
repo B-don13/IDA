@@ -13,7 +13,7 @@ def tools_available():
 def validate(path,stop,expected="video",duration=None):
     ffprobe=executable("ffprobe");ffmpeg=executable("ffmpeg")
     if not ffprobe or not ffmpeg:raise RuntimeError("FFmpeg and FFprobe are required for media validation")
-    raw=subprocess.check_output([ffprobe,"-v","error","-show_streams","-show_format","-of","json",str(path)],stderr=subprocess.DEVNULL,timeout=60)
+    raw=subprocess.check_output([ffprobe,"-v","error","-show_streams","-show_format","-of","json",str(path)],stderr=subprocess.DEVNULL,timeout=60,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
     data=json.loads(raw);streams={s["codec_type"] for s in data["streams"]};seconds=float(data["format"].get("duration",0))
     if expected not in streams or seconds<=0:raise RuntimeError("Media lacks the expected playable track or duration")
     if duration and abs(seconds-duration)>max(2,duration*.03):raise RuntimeError("Media duration differs from observed source")
@@ -21,7 +21,7 @@ def validate(path,stop,expected="video",duration=None):
     return {"tracks":sorted(streams),"duration":seconds,"assembled":False}
 
 def run(cmd,stop,payload=None):
-    flags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=="nt" else 0
+    flags=(subprocess.CREATE_NEW_PROCESS_GROUP|subprocess.CREATE_NO_WINDOW) if os.name=="nt" else 0
     with tempfile.TemporaryFile() as result:
         process=subprocess.Popen(cmd,stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,stdout=result,stderr=subprocess.DEVNULL,creationflags=flags,start_new_session=os.name!="nt")
         try:
@@ -43,7 +43,7 @@ def run(cmd,stop,payload=None):
 def assemble(url,part,cookies,referer,useragent,stop,quality="best"):
     if not tools_available():raise RuntimeError("FFmpeg runtime missing")
     with tempfile.TemporaryDirectory(prefix="ida-media-",dir=part.parent) as tmp:
-        cmd=[sys.executable,"--media-worker"] if getattr(sys,"frozen",False) else [sys.executable,"-m","ida.media"]
+        cmd=[str(Path(sys.executable).with_name("IDA-worker.exe")),"--media-worker"] if getattr(sys,"frozen",False) else [sys.executable,"-m","ida.media"]
         result=json.loads(run(cmd,stop,{"url":url,"tmp":tmp,"cookies":cookies,"referer":referer,"useragent":useragent,"quality":quality}))
         output=Path(tmp)/result["file"]
         if not output.is_file():raise RuntimeError("Media engine produced no complete file")

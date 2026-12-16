@@ -1,0 +1,108 @@
+name: IDA portable Windows candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/functional-acquisition]
+    paths: ["packaging/**", ".github/workflows/ida-package.yml"]
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "1"
+      PYTHONPATH: .
+      PLAYWRIGHT_BROWSERS_PATH: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned build components
+        run: |
+          python -m pip install -r requirements.txt pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - run: npm install
+      - run: npm run build:capture
+      - name: Locate actual media binaries
+        shell: pwsh
+        run: |
+          # Chocolatey command shims are not portable media binaries.
+          $candidates = @()
+          $candidates += (Get-Command ffmpeg).Source
+          if (Test-Path C:\ProgramData\chocolatey\lib\ffmpeg) {
+            $candidates += @(Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -ExpandProperty FullName)
+          }
+          $bin = $candidates | Where-Object { (Get-Item $_).Length -gt 1000000 -and (Test-Path (Join-Path (Split-Path $_) "ffprobe.exe")) } | Select-Object -First 1
+          if (!$bin) { throw "Actual portable FFmpeg/FFprobe binaries not found" }
+          "IDA_MEDIA_BIN=$(Split-Path $bin)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build shared native onedir runtime
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/IDA.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path dist/IDA/_internal/media-bin/ffprobe.exe)) { throw "Media runtime absent" }
+          if (!(Get-ChildItem dist/IDA/_internal/playwright -Recurse -Filter chrome.exe)) { throw "Chromium runtime absent" }
+      - name: Execute relocated package without developer tools on PATH
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "IDA-portable-test"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Copy-Item dist/IDA (Join-Path $root "IDA") -Recurse
+          $evidence = Join-Path $root "evidence"
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $env:PYTHONPATH = ""
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Set-Location $evidence
+          $gui = Start-Process -FilePath (Join-Path $root "IDA\IDA.exe") -ArgumentList @("--smoke",(Join-Path $evidence "startup")) -Wait -PassThru
+          if ($gui.ExitCode -ne 0) { throw "Native GUI startup failed" }
+          & (Join-Path $root "IDA\IDA-worker.exe") --diagnostics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Collect evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP "IDA-portable-test\evidence"
+          if (Test-Path $source) {
+            New-Item -ItemType Directory -Force package-evidence | Out-Null
+            if (Test-Path "$source\startup") {
+              Copy-Item "$source\startup\*.json","$source\startup\*.png" package-evidence
+            }
+            if (Test-Path "$source\ida-evidence") { Copy-Item "$source\ida-evidence" package-evidence -Recurse }
+          }
+      - name: Create versioned private archive
+        shell: pwsh
+        run: |
+          $version = python -c "from ida import __version__; print(__version__)"
+          $manifest = @{
+            version=$version; source=$env:GITHUB_SHA; run=$env:GITHUB_RUN_ID; target="Windows x64 onedir";
+            qualification="hosted Windows Server runner; owner Windows 11/course acceptance pending";
+            python="3.12"; pyside="6.8.3"; playwright="1.66.0"; singlefile="1.29.2"; yt_dlp="2026.12.12"; pyinstaller="6.16.0"
+            ffmpeg=(& "$env:IDA_MEDIA_BIN\ffmpeg.exe" -version | Select-Object -First 1)
+          }
+          $manifest | ConvertTo-Json | Set-Content dist/IDA/BUILD-IDENTITY.json -Encoding utf8
+          Copy-Item packaging/USER-GUIDE.md dist/IDA/USER-GUIDE.md
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          $zip = "candidate/IDA-$version-windows-x64.zip"
+          Compress-Archive -Path dist/IDA -DestinationPath $zip -CompressionLevel Fastest
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $zip -Leaf) | Set-Content "$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-packaged-evidence
+          path: package-evidence/
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ida-private-windows-candidate
+          path: candidate/
+          compression-level: 0
+          retention-days: 30

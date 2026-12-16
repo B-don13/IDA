@@ -178,7 +178,7 @@ def recovery_test(app,root):
     try:
         w.url.setText(root+"/recovery/");w.scope.setText(r"^/recovery/");w.dest.setText(str(OUT/label))
         rows=click(app,w,w.discover,"discover")
-        quick=next(r for r in rows if r.ext=="txt");slow=next(r for r in rows if r.ext=="bin")
+        quick=next(r for r in rows if r.url.endswith("/quick.txt"));slow=next(r for r in rows if r.ext=="bin")
         for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole)==quick.id else Qt.CheckState.Unchecked)
         rows=click(app,w,w.preview,"preview");rows=click(app,w,w.acquire,"acquire")
         quick=next(r for r in rows if r.id==quick.id);slow=next(r for r in rows if r.id==slow.id)
@@ -255,13 +255,52 @@ def reauth_test(app,root):
         rows=click(app,w,w.acquire,"acquire");done=next(r for r in rows if r.id==doc.id)
         check("normal reauthentication retries same selected document",done.status=="complete" and digest(OUT/label/done.path) in {digest(BASE/"notes-1.pdf"),digest(BASE/"notes-2.pdf")})
     finally:w.close();app.processEvents()
+def journal_test(app,root):
+    label="journal";state=OUT/(label+"-state")
+    w=Window(state,headless=True);w.show();wait(app,lambda:not w.busy,w)
+    expected={"staged.txt":b"Validated staging file","promoted.txt":b"Validated promoted file"}
+    try:
+        w.url.setText(root+"/recovery/");w.scope.setText("/recovery/");w.dest.setText(str(OUT/label))
+        rows=click(app,w,w.discover,"discover")
+        chosen={r.id for r in rows if r.url.rsplit("/",1)[-1] in expected}
+        for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
+        rows=click(app,w,w.preview,"preview")
+        def inject(s):
+            for r in s.store.rows():
+                if r.id not in chosen:continue
+                name=r.url.rsplit("/",1)[-1];target=OUT/label/r.path
+                target.parent.mkdir(parents=True,exist_ok=True)
+                part=target.with_name("."+target.name+"."+r.id+".part")
+                # Simulate two durable interruption boundaries, not a real process crash.
+                (part if name=="staged.txt" else target).write_bytes(expected[name])
+                r.digest=hashlib.sha256(expected[name]).hexdigest();r.status="staged";s.store.put(r)
+            return True
+        w.submit("test",inject);wait(app,lambda:w.last and w.last[0]=="test",w)
+    finally:w.close();app.processEvents()
+    w=Window(state,headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        check("reopened journal retains both staged intent records",sum(r.status=="staged" for r in w.rows)==2)
+        def disable_transfer(s):
+            def fail(*args):raise RuntimeError("Unexpected network reacquisition")
+            s.transfer=fail
+            return True
+        w.submit("test",disable_transfer);wait(app,lambda:w.last and w.last[0]=="test",w)
+        rows=click(app,w,w.acquire,"acquire")
+        done=[r for r in rows if r.id in chosen]
+        check("staged and already promoted files reconcile without reacquisition",all(r.status=="complete" and (OUT/label/r.path).read_bytes()==expected[r.url.rsplit("/",1)[-1]] for r in done) and len(done)==2)
+        check("journal recovery leaves no staging residue",not list((OUT/label).rglob("*.part")))
+        w.grab().save(str(OUT/(label+"-complete.png")))
+    finally:w.close();app.processEvents()
 def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
     import tempfile,subprocess
+    from ida.media import executable
+    ffmpeg=executable("ffmpeg")
+    if not ffmpeg:raise RuntimeError("Bundled or system FFmpeg missing")
     dash=tempfile.TemporaryDirectory();server=make_server();server.dash_dir=dash.name
-    subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a","-init_seg_name","init-$RepresentationID$.$ext$","-media_seg_name","chunk-$RepresentationID$-$Number%05d$.$ext$","manifest.mpd"],cwd=dash.name,check=True)
-    subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:a:0","-c:a","copy",str(Path(dash.name)/"audio.m4a")],check=True)
+    subprocess.run([ffmpeg,"-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a","-init_seg_name","init-$RepresentationID$.$ext$","-media_seg_name","chunk-$RepresentationID$-$Number%05d$.$ext$","manifest.mpd"],cwd=dash.name,check=True)
+    subprocess.run([ffmpeg,"-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:a:0","-c:a","copy",str(Path(dash.name)/"audio.m4a")],check=True)
     Thread(target=server.serve_forever,daemon=True).start();status="FAIL"
     try:
         test(app,"fixture",f"http://127.0.0.1:{server.server_port}/course/","/course/; /lesson/; /files/; /media/",True)
@@ -272,11 +311,12 @@ def main():
         recovery_test(app,f"http://127.0.0.1:{server.server_port}")
         metadata_public_test(app)
         reauth_test(app,f"http://127.0.0.1:{server.server_port}")
+        journal_test(app,f"http://127.0.0.1:{server.server_port}")
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close();dash.cleanup()
-        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public","reauth"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public","reauth","journal"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0

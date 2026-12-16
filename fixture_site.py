@@ -49,8 +49,10 @@ class Site(BaseHTTPRequestHandler):
         if path=='/api/more': return self.send(200,json.dumps({'href':'/lesson/where','title':'02 - WHERE clause'}),'application/json')
         if path=='/course/relationships/': return self.send(200,html('SQL Mastery','Relationships','<details><summary>Show lessons</summary><a href="/lesson/joins">01 - Inner joins</a></details>'))
         if path.startswith('/lesson/') and path.split('/')[-1] in LESSONS: return self.send(200,lesson(path.split('/')[-1]))
-        if path=='/recovery/':return self.send(200,html("Recovery tests","Recovery tests",'<a href="/recovery/quick.txt">Quick file</a><a href="/recovery/slow.bin">Slow file</a>'))
+        if path=='/recovery/':return self.send(200,html("Recovery tests","Recovery tests",'<a href="/recovery/quick.txt">Quick file</a><a href="/recovery/slow.bin">Slow file</a><a href="/recovery/staged.txt">Staging recovery</a><a href="/recovery/promoted.txt">Promotion recovery</a>'))
         if path=='/recovery/quick.txt':return self.send(200,b'Known good original file','text/plain')
+        if path=='/recovery/staged.txt':return self.send(200,b'Validated staging file','text/plain')
+        if path=='/recovery/promoted.txt':return self.send(200,b'Validated promoted file','text/plain')
         if path=='/recovery/slow.bin':
             import time
             payload=b'IDA recovery test\n'*65536
