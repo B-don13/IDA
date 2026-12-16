@@ -1,0 +1,96 @@
+name: IDA private connector trial package
+on:
+  push:
+    branches: [research/browser-connector-feasibility]
+    paths: ["research/connector/package/**", ".github/workflows/ida-connector-package.yml"]
+  workflow_dispatch:
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build components (test browser remains outside package)
+        run: |
+          python -m pip install -r requirements.txt pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - run: npm install
+      - run: npm run build:capture
+      - name: Locate actual portable FFmpeg binaries
+        run: |
+          $candidates = @((Get-Command ffmpeg).Source)
+          if (Test-Path C:\ProgramData\chocolatey\lib\ffmpeg) {
+            $candidates += @(Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -ExpandProperty FullName)
+          }
+          $bin = $candidates | Where-Object { (Get-Item $_).Length -gt 1000000 -and (Test-Path (Join-Path (Split-Path $_) "ffprobe.exe")) } | Select-Object -First 1
+          if (!$bin) { throw "Actual portable FFmpeg binaries missing" }
+          "IDA_MEDIA_BIN=$(Split-Path $bin)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Freeze exact desktop adapter and native host
+        run: |
+          python research/connector/package/prepare.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean research/connector/package/IDA-connector.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --onefile --console --name IDA-connector-trial-host research/connector/bridge_host.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist/IDA-connector-trial-host.exe dist/IDA-connector-trial/
+          python research/connector/package/prepare.py dist/IDA-connector-trial
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-ChildItem dist/IDA-connector-trial -Recurse -Filter chrome.exe) { throw "Unexpected bundled browser" }
+      - name: Test relocated frozen application and owner registration
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "IDA-connector-portable-test"
+          Copy-Item dist/IDA-connector-trial $root -Recurse
+          $evidence = Join-Path $env:GITHUB_WORKSPACE "connector-package-evidence"
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $env:IDA_CONNECTOR_EVIDENCE = $evidence
+          $env:PYTHONPATH = ""
+          $oldPath = $env:PATH
+          # Test setup uses no installed developer tools.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$root\IDA-connector-tool.exe" --register
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$root\IDA-connector-tool.exe" --unregister
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The diagnostics harness generates a disposable test extension key using openssl
+          # and uses the external test browser. Actual app media tools remain bundled.
+          $env:PATH = $oldPath
+          & "$root\IDA-connector-tool.exe" --diagnostics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Archive qualified private trial
+        run: |
+          $version = (Get-Content research/connector/package/VERSION.txt -Raw).Trim()
+          $manifest = @{ version=$version; source=$env:GITHUB_SHA; run=$env:GITHUB_RUN_ID; target="Windows x64 existing Chrome"; qualification="hosted frozen selected-page trial; owner Windows 11 acceptance pending"; browserBundled=$false; limitation="Selected page direct acquisition and top-level HTML only" }
+          $manifest | ConvertTo-Json | Set-Content dist/IDA-connector-trial/BUILD-IDENTITY.json -Encoding utf8
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          $zip = "candidate/IDA-connector-$version-windows-x64.zip"
+          Compress-Archive -Path dist/IDA-connector-trial -DestinationPath $zip -CompressionLevel Fastest
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $zip -Leaf) | Set-Content "$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-connector-package-evidence
+          path: connector-package-evidence/
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ida-private-connector-trial
+          path: candidate/
+          compression-level: 0
+          retention-days: 30
