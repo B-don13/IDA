@@ -57,4 +57,8 @@ try:
                 "receipt":[{"source":public_url(r.url),"path":r.path,"status":r.status,"sha256":r.digest} for r in store.rows() if r.selected]}
             (root/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
             send({"kind":"result","pass":bool(ok)})
+except Exception:
+    import traceback
+    (root/"host-error.txt").write_text(traceback.format_exc(),encoding="utf-8")
+    raise
 finally:store.close()

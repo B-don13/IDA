@@ -72,7 +72,8 @@ plan={"kind":"plan","page":page.url,"items":[{"id":r.id,"url":r.url,"ext":r.ext}
 (root/"plan.json").write_text(json.dumps(plan))
 expected={r.id:hashlib.sha256(payloads[r.url.rsplit("/",1)[-1]]).hexdigest() for r in rows if r.selected and r.url.rsplit("/",1)[-1] in payloads}
 (root/"expected.json").write_text(json.dumps(expected))
-home=root/"home";config=home/".config";home.mkdir()
+home=Path.home();config=Path(os.environ.get("XDG_CONFIG_HOME",str(home/".config")))
+registrations=[]
 if os.name=="nt":
     host=root/"IDA-connector-probe-host.exe"
     shutil.copyfile(REPO/"dist"/host.name,host)
@@ -85,30 +86,28 @@ if os.name=="nt":
     import winreg
     manifest_path=root/"native-host.json";manifest_path.write_text(json.dumps(host_manifest))
     # Standard per-user native host registration in disposable hosted test account.
-    for browser in ("Google\\Chrome","Chromium"):
+    for browser in ("Google\\Chrome","Google\\Chrome for Testing","Chromium"):
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,"Software\\"+browser+"\\NativeMessagingHosts\\org.ida.connector_probe") as key:
             winreg.SetValueEx(key,"",0,winreg.REG_SZ,str(manifest_path))
 else:
     for browser in ("chromium","google-chrome","google-chrome-for-testing"):
-        directory=config/browser/"NativeMessagingHosts";directory.mkdir(parents=True)
-        (directory/"org.ida.connector_probe.json").write_text(json.dumps(host_manifest))
-    env.update(HOME=str(home),XDG_CONFIG_HOME=str(config))
+        directory=config/browser/"NativeMessagingHosts";directory.mkdir(parents=True,exist_ok=True)
+        manifest_file=directory/"org.ida.connector_probe.json"
+        if manifest_file.exists():raise RuntimeError("Unexpected existing probe registration")
+        manifest_file.write_text(json.dumps(host_manifest));registrations.append(manifest_file)
 (profile/"Default"/"Preferences").write_text(json.dumps({"download":{"default_directory":str(downloads),"prompt_for_download":False}}))
-proc=None
+context=None
 try:
     with sync_playwright() as p:
-        args=[p.chromium.executable_path,"--headless=new","--no-first-run","--no-default-browser-check","--disable-dev-shm-usage","--remote-debugging-port=0",f"--user-data-dir={profile}",f"--disable-extensions-except={ext}",f"--load-extension={ext}","about:blank"]
-        if os.name!="nt":args.insert(1,"--no-sandbox") # isolated hosted test runner only
-        with (EVIDENCE/"browser.log").open("w") as log:
-            proc=subprocess.Popen(args,env=env,stdout=log,stderr=log)
-            portfile=profile/"DevToolsActivePort"
-            for _ in range(200):
-                if portfile.exists():break
-                if proc.poll() is not None:raise RuntimeError("Test browser exited")
-                time.sleep(.1)
-            port=int(portfile.read_text().splitlines()[0])
-            browser=p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-            context=browser.contexts[0];tab=context.pages[0]
+        # Standard documented extension-testing launch in isolated hosted CI profile.
+        # Playwright is used only to exercise the prototype, never for owner production access.
+        context=p.chromium.launch_persistent_context(str(profile),channel="chromium",headless=True,env=env,
+            args=[f"--disable-extensions-except={ext}",f"--load-extension={ext}","--enable-logging=stderr"])
+        tab=context.pages[0]
+        # Restore browser-managed download semantics; don't redirect files to automation temp storage.
+        cdp=context.new_cdp_session(tab)
+        cdp.send("Browser.setDownloadBehavior",{"behavior":"default"})
+        if True:
             tab.goto(base+"/login");tab.get_by_role("button",name="Normal fixture sign in").click()
             tab.wait_for_url("**/member-page");assert tab.locator("h1").inner_text()=="Authorized lesson"
             ui=context.new_page();ui.goto("chrome-extension://"+extid+"/probe.html")
@@ -127,11 +126,10 @@ try:
             (EVIDENCE/"result.json").write_text(json.dumps(report,indent=2))
             shutil.copytree(dest,EVIDENCE/"output")
             print(json.dumps(report,indent=2),flush=True)
-            browser.close()
+            context.close()
 finally:
-    if proc is not None:
-        proc.terminate()
-        try:proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:proc.kill()
+    for manifest_file in registrations:manifest_file.unlink(missing_ok=True)
     server.shutdown();server.server_close()
+    if (root/"host-error.txt").exists():shutil.copyfile(root/"host-error.txt",EVIDENCE/"host-error.txt")
+    (EVIDENCE/"fixture-requests.json").write_text(json.dumps(requests,indent=2))
     if (root/"report.json").exists() and not (EVIDENCE/"result.json").exists():shutil.copyfile(root/"report.json",EVIDENCE/"failed-report.json")
