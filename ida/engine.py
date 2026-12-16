@@ -22,7 +22,7 @@ def classify(headers,url):
     ext=Path(name).suffix.lower().lstrip(".")
     if mime in ("text/html","application/xhtml+xml") and cd.get_content_disposition()!="attachment":return "html","html",name,mime
     ext=MIMES.get(mime) or ext or (mimetypes.guess_extension(mime) or "").lstrip(".") or "bin"
-    kind="media" if mime.startswith(("audio/","video/")) or ext in ("mp4","webm","mp3","m4a","m3u8","mpd","wav") else "caption" if ext in ("vtt","srt") else "image" if mime.startswith("image/") else "document" if ext in ("pdf","doc","docx","xlsx","xls","pptx","ppt","txt","csv") else "archive" if ext in ("zip","7z","rar","gz","tar") else "file"
+    kind="media" if mime.startswith(("audio/","video/")) or ext in ("mp4","webm","mp3","m4a","m3u8","mpd","wav") else "caption" if ext in ("vtt","srt") else "image" if (mime.startswith("image/") or ext in ("png","jpg","jpeg","gif","webp","svg","bmp","tiff","ico","avif")) else "document" if ext in ("pdf","doc","docx","xlsx","xls","pptx","ppt","txt","csv") else "archive" if ext in ("zip","7z","rar","gz","tar") else "file"
     return kind,ext,name,mime
 
 class Session:
@@ -45,7 +45,7 @@ class Session:
             h=response.headers;kind,ext,name,mime=classify(h,response.url)
             if kind not in ("document","archive","media","caption") and "attachment" not in h.get("content-disposition",""):return
             if ext in ("ts","m4s") or mime=="video/mp2t":return
-            self.observed[response.url]={"url":response.url,"label":name,"media":True,"observed":True}
+            self.observed[response.url]={"url":response.url,"label":name,"media":True,"observed":True,"classification":[kind,ext,name,mime]}
         except Exception:pass
     def navigate_state(self,url,action="",observe=False):
         self.observed={};self.collecting=observe
@@ -116,7 +116,7 @@ class Session:
            h2:document.querySelector('h2')?.innerText||'',h3:document.querySelector('h3')?.innerText||'',
            published:document.querySelector('meta[property="article:published_time"],meta[itemprop="datePublished"]')?.content||document.querySelector('time[itemprop="datePublished"]')?.getAttribute("datetime")||"",
            modified:document.querySelector('meta[property="article:modified_time"],meta[itemprop="dateModified"]')?.content||document.querySelector('time[itemprop="dateModified"]')?.getAttribute("datetime")||"",
-           links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false})),
+           links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false,download:a.hasAttribute("download")})),
            embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>{
                const player=e.closest('video,audio');const index=[...document.querySelectorAll('video,audio')].indexOf(player);
                const group=player?(player.tagName==='AUDIO'?'Audio ':'Video ')+(index+1):'';
@@ -126,10 +126,12 @@ class Session:
                    media:true,language:e.srclang||"",group:group,duration:player&&Number.isFinite(player.duration)&&player.duration>0?player.duration:null};
            })
         })""")
+        # Include content images and ordinary browser-embedded documents.
+        data["embedded"]+=self.page.evaluate("""() => [...document.querySelectorAll('main img[src],article img[src], [role=main] img[src],object[data],embed[src]')].map(e=>({url:e.currentSrc||e.src||e.data,label:e.alt||e.title||e.getAttribute('aria-label')||e.tagName,media:true}))""")
         for frame in self.page.frames:
             if frame==self.page.main_frame:continue
             try:
-                extra=frame.evaluate("""() => [...document.querySelectorAll('a[href],video[src],audio[src],source[src],track[src],img[src]')].map(e=>({url:e.href||e.src,label:e.innerText||e.alt||e.label||e.tagName,media:e.tagName!=='A'}))""")
+                extra=frame.evaluate("""() => [...document.querySelectorAll('a[href],video[src],audio[src],source[src],track[src],img[src]')].map(e=>({url:e.href||e.src,label:e.innerText||e.alt||e.label||e.tagName,media:e.tagName!=='A',download:e.hasAttribute("download"),language:e.srclang||""}))""")
                 for item in extra:data["embedded" if item["media"] else "links"].append(item)
             except Exception:pass
         # Only rendered semantic controls, not arbitrary buttons.
@@ -160,16 +162,22 @@ class Session:
             language=extra[2] if len(extra)>2 else ""
             group=extra[3] if len(extra)>3 else ""
             duration=extra[4] if len(extra)>4 else None
+            resource_only=bool(extra[5]) if len(extra)>5 else False
+            observation=extra[6] if len(extra)>6 else None
             # Retain per-parent file occurrences, but visit each page once.
             key=(url,parent if parent else "",action)
             if json.dumps(key) in seen:queue.popleft();continue
             count+=1
             try:
-                code,headers,final=self.headers(url,self.page.url)
-                if code>=400:
-                    raise RuntimeError("HTTP "+str(code))
-                kind,ext,name,mime=classify(headers,final)
-                if kind=="html":
+                if observation:
+                    kind,ext,name,mime=observation;final=url
+                else:
+                    code,headers,final=self.headers(url,self.page.url)
+                    if code>=400:raise RuntimeError("HTTP "+str(code))
+                    kind,ext,name,mime=classify(headers,final)
+                if kind=="html" and resource_only:
+                    self.store.put(Resource(identity(url,parent),url,"unknown",label or name,parent,context,status="unsupported",message="Related link returned an HTML page outside discovery scope; widen scope or sign in if needed.",selected=False))
+                elif kind=="html":
                     page_key=json.dumps((url if urlsplit(url).fragment else final,"page",action))
                     if page_key in seen:
                         seen.add(json.dumps(key));queue.popleft();checkpoint();continue
@@ -197,19 +205,27 @@ class Session:
                             # Retain conventional SPA hash routes, drop ordinary anchor fragments.
                             if p.fragment and not p.fragment.startswith(("/","!")):dest=urldefrag(dest)[0];p=urlsplit(dest)
                             if p.scheme not in ("http","https") or dest==final:continue
-                            if not item["media"] and (p.netloc!=origin or not rule(p.path)):continue
+                            in_scope=p.netloc==origin and rule(p.path)
+                            # Explicit file links can reside outside the page's recursive scope.
+                            file_hint=bool(item.get("download") or re.search(r"\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|zip|7z|rar|gz|tar|png|jpe?g|gif|svg|webp|mp4|webm|mp3|m4a|wav|vtt|srt|mpd|m3u8)$",p.path,re.I))
+                            if not item["media"] and not in_scope and not file_hint:continue
                             if json.dumps((dest,"page","")) in seen or dest in added:continue
                             added.add(dest)
-                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""),item.get("group",""),item.get("duration"))
+                            entry=(dest,uid,row.title,item["label"],item["media"],"",bool(item.get("observed")),item.get("language",""),item.get("group",""),item.get("duration"),bool(not in_scope),item.get("classification"))
                             if json.dumps((dest,uid,"")) not in seen and list(entry) not in queue and entry not in queue:queue.append(entry)
                 else:
-                    uid=identity(url,parent)
+                    uid=identity(final,parent)
+                    existing=self.store.by_id(uid)
+                    if existing:
+                        if url!=existing.url and url not in (existing.aliases or []):
+                            existing.aliases=[*(existing.aliases or []),url];self.store.put(existing)
+                        seen.add(json.dumps(key));queue.popleft();checkpoint();continue
                     stream=ext if ext in ("m3u8","mpd") else ""
                     unsupported=bool(stream and not media.tools_available())
                     self.store.put(Resource(uid,url,kind,label or name,parent,context,"mp4" if stream else ext,mime,name,"unsupported" if unsupported else "discovered","FFmpeg runtime missing" if unsupported else ("Assembled MP4" if stream else ""),not unsupported,observed=observed,stream=stream,language=language,media_group=group,expected_duration=duration))
             except Exception as e:
                 uid=identity(url,parent)
-                self.store.put(Resource(uid,url,"unknown",label or "Unavailable resource",parent,context,status="unreachable",message=type(e).__name__+": discovery failed",selected=False))
+                self.store.put(Resource(uid,url,"unknown",label or "Unavailable resource",parent,context,status="unreachable",message=(str(e) if isinstance(e,RuntimeError) and str(e).startswith("HTTP ") else type(e).__name__)+": discovery failed",selected=False))
             seen.add(json.dumps(key));queue.popleft();checkpoint()
             self.report("Discovered "+str(len(self.store.rows()))+" resources; "+str(len(queue))+" pending")
         checkpoint()
@@ -431,7 +447,7 @@ class Session:
                 r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError,ValueError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
-        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"acquired_at":r.acquired_at,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        receipt=[{"source":public_url(r.url),"aliases":[public_url(x) for x in (r.aliases or [])],"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"acquired_at":r.acquired_at,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
         self.report("Acquisition stopped" if self.stop.is_set() else "Acquisition finished · "+str(sum(x["status"]=="complete" for x in receipt))+" complete, "+str(sum(x["status"]!="complete" for x in receipt))+" remaining")
         self.store.save("receipt",receipt)
         receipt_path=self.state/"receipt.json";tmp=receipt_path.with_suffix(".json.tmp")

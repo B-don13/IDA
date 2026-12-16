@@ -68,6 +68,7 @@ class Resource:
     media_group:str=""
     expected_duration:float=None
     acquired_at:str=""
+    aliases:list=None
     def fields(self):
         return {"Title":self.title,"Parent":self.context or self.title,"ParentTitle":self.context or self.title,"ContentTitle":self.title if self.kind=="html" else self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
 
@@ -113,6 +114,9 @@ class Store:
         self.db.commit()
     def put(self,r):
         self.db.execute("INSERT INTO resources VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",(r.id,json.dumps(asdict(r),ensure_ascii=False)));self.db.commit()
+    def by_id(self,uid):
+        x=self.db.execute("SELECT body FROM resources WHERE id=?",(uid,)).fetchone()
+        return Resource(**json.loads(x[0])) if x else None
     def rows(self):
         return [Resource(**json.loads(x[0])) for x in self.db.execute("SELECT body FROM resources ORDER BY rowid")]
     def save(self,k,v):

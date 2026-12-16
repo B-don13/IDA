@@ -70,6 +70,21 @@ class Site(BaseHTTPRequestHandler):
             file=Path(self.server.dash_dir)/name
             if file.is_file():return self.send(200,file.read_bytes(),'application/dash+xml' if name.endswith('.mpd') else 'video/mp4')
             return self.send(404,'Not found','text/plain')
+        if path=='/mixed/':
+            return self.send(200,html("Resource examples","Resource examples",'''<a href="/mixed/topic?part=1">Part 1</a><a href="/mixed/topic?part=2">Part 2</a><a href="/mixed/alias">Alias of part 1</a><a href="/related/archive.zip">Archive</a><a href="/related/download" download>Office file</a><a href="/related/alias.zip">Archive alias</a><a href="/mixed/missing">Missing resource</a><img src="/diagram.svg" alt="Resource diagram"><iframe src="/related/frame"></iframe>'''))
+        if path=='/mixed/topic':
+            part=parse_qs(urlsplit(self.path).query).get("part",["1"])[0]
+            return self.send(200,html("Topic "+part,"Topic "+part,"<p>Query-specific content.</p>"))
+        if path=='/mixed/alias':return self.send(302,headers={"Location":"/mixed/topic?part=1"})
+        if path=='/related/frame':return self.send(200,html("Frame content","Frame content",'<p>Embedded frame text</p><a href="/related/frame-note.pdf">Frame PDF</a>'))
+        if path=='/related/frame-note.pdf':return self.send(200,(BASE/'notes-1.pdf').read_bytes(),"application/pdf")
+        if path=='/related/download':return self.send(200,(BASE/'practice.docx').read_bytes(),"application/vnd.openxmlformats-officedocument.wordprocessingml.document",{"Content-Disposition":"attachment; filename=practice.docx"})
+        if path=='/related/archive.zip':
+            import io,zipfile
+            data=io.BytesIO()
+            with zipfile.ZipFile(data,"w") as z:z.writestr(zipfile.ZipInfo("readme.txt",(2026,12,1,0,0,0)),b"Fixture archive contents")
+            return self.send(200,data.getvalue(),"application/zip")
+        if path=='/related/alias.zip':return self.send(302,headers={"Location":"/related/archive.zip"})
         if path=='/state/':return self.send(200,html("Interactive manual","Interactive manual",'''<div role="tablist"><button role="tab" aria-selected="true" onclick="change(this,'Overview')">Overview</button><button role="tab" aria-selected="false" onclick="change(this,'Exercises')">Exercises</button></div><p id="panel">Overview content</p><script>function change(b,n){document.querySelectorAll('[role=tab]').forEach(x=>x.setAttribute('aria-selected',x===b?'true':'false'));document.querySelector('#panel').textContent=n+' content';if(n==='Exercises')fetch('/state/hidden-document').then(r=>r.arrayBuffer()).then(()=>document.querySelector('#panel').textContent+=' ready')}</script>'''))
         if path=='/state/hidden-document':return self.send(200,(BASE/'notes-1.pdf').read_bytes(),'application/pdf',{'Content-Disposition':'attachment; filename="hidden-document.pdf"'})
         if path=='/style.css': return self.send(200,CSS,'text/css')

@@ -297,6 +297,29 @@ def journal_test(app,root):
         check("journal recovery leaves no staging residue",not list((OUT/label).rglob("*.part")))
         w.grab().save(str(OUT/(label+"-complete.png")))
     finally:w.close();app.processEvents()
+def mixed_test(app,root):
+    label="mixed";w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)
+    try:
+        w.url.setText(root+"/mixed/");w.scope.setText("/mixed/");w.dest.setText(str(OUT/label))
+        rows=click(app,w,w.discover,"discover")
+        check("distinct query pages and redirect alias deduplicated",sorted(r.title for r in rows if r.kind=="html")==["Resource examples","Topic 1","Topic 2"])
+        check("embedded image, frame PDF and extensionless external-scope Office file discovered",{"image","document","archive"}.issubset({r.kind for r in rows}) and {"svg","pdf","docx","zip"}.issubset({r.ext for r in rows}))
+        archive=next(r for r in rows if r.kind=="archive")
+        check("file redirect alias deduplicated within source page",sum(r.kind=="archive" for r in rows)==1 and len(archive.aliases or [])==1)
+        check("missing resource is visible with HTTP status",any(r.status=="unreachable" and "404" in r.message for r in rows))
+        chosen={r.id for r in rows if r.kind in ("image","document","archive")}
+        for item in w.items():item.setCheckState(0,Qt.CheckState.Checked if item.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
+        w.folders.setText("")
+        rows=click(app,w,w.preview,"preview");rows=click(app,w,w.acquire,"acquire")
+        done=[r for r in rows if r.status=="complete"]
+        check("mixed categories acquired into flat ordinary output",len(done)==4 and all(Path(r.path).parent==Path(".") for r in done))
+        expected={"svg":"diagram.svg","pdf":"notes-1.pdf","docx":"practice.docx"}
+        check("mixed original asset bytes preserved",all(digest(OUT/label/r.path)==digest(BASE/expected[r.ext]) for r in done if r.ext in expected))
+        import zipfile
+        with zipfile.ZipFile(OUT/label/next(r.path for r in done if r.ext=="zip")) as z:
+            check("actual acquired archive opens with expected bytes",z.read("readme.txt")==b"Fixture archive contents")
+        w.grab().save(str(OUT/(label+"-complete.png")))
+    finally:w.close();app.processEvents()
 def main():
     app=QApplication(sys.argv)
     if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
@@ -318,11 +341,12 @@ def main():
         metadata_public_test(app)
         reauth_test(app,f"http://127.0.0.1:{server.server_port}")
         journal_test(app,f"http://127.0.0.1:{server.server_port}")
+        mixed_test(app,f"http://127.0.0.1:{server.server_port}")
         status="PASS"
     finally:
         import shutil
         server.shutdown();server.server_close();dash.cleanup()
-        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public","reauth","journal"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
+        for label in ("fixture","public","states","media-fixture","media-public","recovery","metadata-public","reauth","journal","mixed"):shutil.rmtree(OUT/(label+"-state")/"profile",ignore_errors=True)
         (OUT/"result.json").write_text(json.dumps({"status":status,"checks":checks},indent=2),encoding="utf-8")
         print(json.dumps({"status":status,"checks":checks},indent=2))
     return 0
