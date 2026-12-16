@@ -1,0 +1,134 @@
+name: IDA specialist discovery qualification (research only)
+on:
+  push:
+    branches: [research/specialist-interop-qualification]
+    paths: ['.github/workflows/ida-specialist-discovery-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned unmodified specialists
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check "crawl4ai==0.9.6"
+          if ($LASTEXITCODE -ne 0) { throw 'Crawl4AI installation failed' }
+          $zip = Join-Path $env:RUNNER_TEMP 'katana.zip'
+          Invoke-WebRequest -Uri 'https://github.com/projectdiscovery/katana/releases/download/v1.9.0/katana_1.9.0_windows_amd64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9e74ba15955c6dcff1548d027f0b2bbad9addffba2c6817cc2a237754d6e62bd') { throw 'Katana archive digest mismatch' }
+          Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'katana') -Force
+      - name: Compare discovery on the existing synthetic fixture
+        shell: pwsh
+        run: |
+          @'
+          import asyncio, json, os, re, subprocess, tempfile, threading, time, urllib.request
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from fixture_site import make_server
+          from playwright.sync_api import sync_playwright
+          from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode
+          from crawl4ai.deep_crawling import BFSDeepCrawlStrategy
+          from crawl4ai.deep_crawling.filters import FilterChain, URLPatternFilter
+
+          server=make_server()
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          origin=f"http://127.0.0.1:{server.server_port}"
+          expected={"/course/","/course/retrieval/","/course/relationships/","/lesson/select","/lesson/where","/lesson/joins"}
+          chrome_candidates=[Path(os.environ.get("PROGRAMFILES","C:/Program Files"))/"Google/Chrome/Application/chrome.exe",Path(os.environ.get("PROGRAMFILES(X86)","C:/Program Files (x86)"))/"Google/Chrome/Application/chrome.exe"]
+          chrome=next((x for x in chrome_candidates if x.exists()),None)
+          if not chrome: raise RuntimeError("Installed Chrome not found")
+          katana=Path(os.environ["RUNNER_TEMP"])/"katana"/"katana.exe"
+          print("Chrome:",chrome,"Katana:",katana,flush=True)
+          def with_session(test):
+              with tempfile.TemporaryDirectory(prefix="ida-synthetic-chrome-") as temp:
+                  profile=Path(temp)/"profile"
+                  p=subprocess.Popen([str(chrome),"--headless=new",f"--user-data-dir={profile}","--remote-debugging-port=0","--no-first-run","--no-default-browser-check","about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  try:
+                      portfile=profile/"DevToolsActivePort"
+                      for _ in range(100):
+                          if portfile.exists(): break
+                          if p.poll() is not None: raise RuntimeError("Chrome exited")
+                          time.sleep(.2)
+                      port=int(portfile.read_text().splitlines()[0])
+                      endpoint=f"http://127.0.0.1:{port}"
+                      with urllib.request.urlopen(endpoint+"/json/version",timeout=5) as resp: info=json.load(resp)
+                      ws=info["webSocketDebuggerUrl"]
+                      with sync_playwright() as pw:
+                          b=pw.chromium.connect_over_cdp(endpoint)
+                          page=b.contexts[0].new_page()
+                          page.goto(origin+"/course/")
+                          page.locator("input[name=username]").fill("ida-test")
+                          page.locator("input[name=password]").fill("ida-test")
+                          page.get_by_role("button",name="Sign in").click()
+                          page.wait_for_url(origin+"/course/")
+                          assert page.locator("h1").inner_text()=="SQL Mastery course"
+                      result=test(endpoint,ws)
+                      result["browser_process_alive_after_tool"]=p.poll() is None
+                      try:
+                          with sync_playwright() as pw:
+                              b=pw.chromium.connect_over_cdp(endpoint)
+                              page=b.contexts[0].new_page()
+                              page.goto(origin+"/lesson/select")
+                              result["session_still_valid"]=page.locator("h1").inner_text()=="SELECT statement"
+                      except Exception as e:
+                          result["session_still_valid"]=False
+                          result["reconnect_error"]=str(e)[:500]
+                      return result
+                  finally:
+                      p.terminate()
+                      try: p.wait(timeout=10)
+                      except subprocess.TimeoutExpired: p.kill();p.wait()
+          def run_katana(endpoint,ws):
+              out=Path(os.environ["RUNNER_TEMP"])/"katana-qualification.jsonl"
+              args=[str(katana),"-u",origin+"/course/","-headless","-cwu",ws,"-noi","-d","3","-c","1","-p","1","-timeout","8","-ct","45s","-cs",r"^"+re.escape(origin)+r"/(course|lesson|files|media|api)/","-j","-silent","-nc","-xhr","-o",str(out)]
+              proc=subprocess.run(args,capture_output=True,text=True,timeout=100)
+              rows=[]
+              if out.exists():
+                  for line in out.read_text(encoding="utf-8",errors="replace").splitlines():
+                      try: rows.append(json.loads(line))
+                      except json.JSONDecodeError: pass
+              # Separate endpoint sightings from evidence of rendered pages.
+              seen=set(); successful=set(); sample_fields=set()
+              for row in rows:
+                  sample_fields.update(row)
+                  request=row.get("request") or {}; response=row.get("response") or {}
+                  url=request.get("endpoint","")
+                  if isinstance(url,str) and url.startswith(origin+"/"):
+                      path=urlsplit(url).path; seen.add(path)
+                      if response.get("status_code")==200: successful.add(path)
+              return {"exit_code":proc.returncode,"rows":len(rows),"seen":sorted(seen),"successful_status_200":sorted(successful),"expected_not_seen":sorted(expected-seen),"expected_not_confirmed_200":sorted(expected-successful),"fields":sorted(sample_fields),"stderr_tail":proc.stderr[-1000:]}
+          async def crawl(endpoint,interactive):
+              pattern=r"^"+re.escape(origin)+r"/(course|lesson)/"
+              cfg=BrowserConfig(browser_mode="custom",cdp_url=endpoint,create_isolated_context=False,cdp_cleanup_on_close=False,verbose=False)
+              kwargs=dict(cache_mode=CacheMode.BYPASS,deep_crawl_strategy=BFSDeepCrawlStrategy(max_depth=2,max_pages=12,include_external=False,filter_chain=FilterChain([URLPatternFilter(patterns=pattern,use_glob=False)])),capture_network_requests=True,verbose=False)
+              if interactive:
+                  # Fixture-specific interaction configuration, not generic crawler logic.
+                  kwargs["js_code"]="(async()=>{const b=document.querySelector('#more');if(b){b.click();for(let i=0;i<40&&document.querySelector('#more');i++)await new Promise(r=>setTimeout(r,50));}for(const d of document.querySelectorAll('details'))d.open=true;})()"
+              async with AsyncWebCrawler(config=cfg) as crawler:
+                  results=await crawler.arun(url=origin+"/course/",config=CrawlerRunConfig(**kwargs))
+                  if not isinstance(results,list): results=list(results)
+                  pages={}
+                  for r in results:
+                      path=urlsplit(r.url).path
+                      pages[path]={"success":r.success,"status":r.status_code,"login_redirect":"/login" in (r.redirected_url or ""),"expected_title":("SQL Mastery" in r.html or "Relationships" in r.html),"has_heading":"<h1" in r.html,"has_date":"<time" in r.html,"has_video":"<video" in r.html,"has_caption":"<track" in r.html,"links":sum(len(v) for v in r.links.values()),"media":{k:len(v) for k,v in r.media.items()},"network_count":len(r.network_requests or [])}
+              accepted={p for p,x in pages.items() if x["success"] and x["expected_title"] and not x["login_redirect"]}
+              return {"pages":pages,"expected_not_rendered":sorted(expected-accepted),"interactive_configuration":interactive}
+          report={}
+          for label,test in [("katana_default",run_katana),("crawl4ai_default",lambda ep,ws:asyncio.run(crawl(ep,False))),("crawl4ai_configured",lambda ep,ws:asyncio.run(crawl(ep,True)))]:
+              try: report[label]=with_session(test)
+              except Exception as e: report[label]={"error_type":type(e).__name__,"error":str(e)[:1500]}
+              print("QUALIFICATION_CASE",label,json.dumps(report[label],sort_keys=True),flush=True)
+          print("QUALIFICATION_REPORT",json.dumps(report,sort_keys=True),flush=True)
+          server.shutdown()
+          # A completed probe is not a pass; the logged coverage and session checks are the evidence.
+          '@ | Set-Content -Encoding utf8 specialist_discovery_probe.py
+          python specialist_discovery_probe.py
