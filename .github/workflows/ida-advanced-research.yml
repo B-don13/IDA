@@ -1,0 +1,58 @@
+name: IDA advanced integration feasibility
+on:
+  push:
+    branches:
+      - research/requirement-integration
+    paths:
+      - research/advanced_probe.py
+      - .github/workflows/ida-advanced-research.yml
+jobs:
+  research:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install research components
+        run: python -m pip install playwright==1.66.0 yt-dlp==2026.12.12
+      - name: Linux runtime
+        if: runner.os == 'Linux'
+        run: |
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+      - name: Windows runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m playwright install chromium
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - name: Build capture research bundles
+        shell: bash
+        run: |
+          npm install --no-save single-file-core@1.29.2 esbuild@0.25.12
+          npx esbuild research/capture.js --bundle --format=iife --outfile=research/capture.bundle.js
+          printf 'import "single-file-core/single-file-frames.js";\n' > research/frames.js
+          npx esbuild research/frames.js --bundle --format=iife --outfile=research/frames.bundle.js
+      - name: Execute real browser and media experiments
+        env:
+          PYTHONPATH: .
+          PYTHONUTF8: '1'
+        run: python research/advanced_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-advanced-${{ matrix.os }}
+          path: advanced-evidence/
