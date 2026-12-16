@@ -1,0 +1,36 @@
+name: IDA requirement integration research
+on:
+  push:
+    branches:
+      - research/requirement-integration
+    paths:
+      - research/requirement_probe.py
+      - .github/workflows/ida-requirements-research.yml
+jobs:
+  feasibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install research dependencies
+        run: |
+          python -m pip install playwright==1.66.0 httpx==0.28.1 yt-dlp==2026.12.12
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+          npm install --no-save single-file-core@1.29.2 esbuild@0.25.12
+          npx esbuild research/capture.js --bundle --format=iife --outfile=research/capture.bundle.js
+      - name: Research the integrated browser and acquisition path
+        env:
+          PYTHONPATH: .
+        run: python research/requirement_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-requirement-research
+          path: requirement-evidence/
