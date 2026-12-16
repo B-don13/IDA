@@ -1,0 +1,28 @@
+name: IDA real-world feasibility research
+on:
+  push:
+    branches: [research/requirement-integration]
+    paths: [research/realworld_probe.py, .github/workflows/ida-realworld-research.yml]
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install research dependencies
+        run: |
+          python -m pip install playwright==1.66.0 yt-dlp==2026.12.12
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+      - name: Execute heterogeneous discovery and public-site research
+        env:
+          PYTHONPATH: .
+        run: python research/realworld_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-realworld-evidence
+          path: realworld-evidence/
