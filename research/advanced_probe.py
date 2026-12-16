@@ -54,7 +54,8 @@ class Server(BaseHTTPRequestHandler):
         if path=="/watch":
             return self.send("""<!doctype html><html><body><h1>Ordinary media view</h1><button>Load presentation</button><script>document.querySelector('button').onclick=async()=>{let r=await fetch('/dash/manifest.mpd');document.body.dataset.loaded=String(r.ok);};</script></body></html>""")
         if path.startswith("/dash/"):
-            file=self.server.media_dir/Path(path).name
+            file=self.server.media_dir/path.rsplit("/",1)[-1]
+            RESULT.setdefault("dash_requests",[]).append({"path":path,"found":file.is_file()})
             if file.is_file():
                 return self.send(file.read_bytes(),"application/dash+xml" if file.suffix==".mpd" else "video/mp4")
         return self.send("missing","text/plain",404)
@@ -88,7 +89,9 @@ def main():
   try:
     with tempfile.TemporaryDirectory() as tmp:
       tmp=Path(tmp);media=tmp/"dash";media.mkdir()
-      subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a",str(media/"manifest.mpd")],check=True)
+      subprocess.run(["ffmpeg","-v","error","-y","-i",str(BASE/"lesson.mp4"),"-map","0:v:0","-map","0:a:0","-c","copy","-f","dash","-seg_duration","2","-adaptation_sets","id=0,streams=v id=1,streams=a","-init_seg_name","init-$RepresentationID$.$ext$","-media_seg_name","chunk-$RepresentationID$-$Number%05d$.$ext$","manifest.mpd"],cwd=media,check=True)
+      RESULT["dash_fixture_files"]=sorted(p.name for p in media.iterdir())
+      (OUT/"fixture-manifest.mpd").write_bytes((media/"manifest.mpd").read_bytes())
       a=ThreadingHTTPServer(("127.0.0.1",0),Server);b=ThreadingHTTPServer(("127.0.0.1",0),Server)
       root=f"http://127.0.0.1:{a.server_port}";other=f"http://127.0.0.1:{b.server_port}"
       for srv in (a,b):
