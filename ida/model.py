@@ -67,6 +67,7 @@ class Resource:
     language:str=""
     media_group:str=""
     expected_duration:float=None
+    acquired_at:str=""
     def fields(self):
         return {"Title":self.title,"Parent":self.context or self.title,"ParentTitle":self.context or self.title,"ContentTitle":self.title if self.kind=="html" else self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
 
@@ -77,7 +78,8 @@ def plan_paths(rows,destination,filename,folders,type_rules=None):
     byid={r.id:r for r in rows}
     for index,r in enumerate(rows,1):
         page=r if r.kind=="html" else byid.get(r.parent,r)
-        r.metadata={**(r.metadata or {}),"Section":page.context or page.title,"ContentTitle":page.title,"ParentTitle":r.context or r.title,"Sequence":str(index).zfill(3),"ResourceName":r.name or r.title,"Language":r.language or "Unknown","MediaGroup":r.media_group or "Unknown"}
+        inherited={k:(page.metadata or {}).get(k,"") for k in ("H1","H2","H3","PageTitle","PublishedDate","ModifiedDate")}
+        r.metadata={**inherited,**(r.metadata or {}),"Section":page.context or page.title,"ContentTitle":page.title,"ParentTitle":r.context or r.title,"Sequence":str(index).zfill(3),"ResourceName":r.name or r.title,"Language":r.language or "Unknown","MediaGroup":r.media_group or "Unknown"}
     for r in rows:
         if r.status in ("complete","staged") and r.path:occupied.add(r.path.casefold())
     for r in rows:

@@ -4,8 +4,8 @@ from pathlib import Path
 from queue import Queue
 from threading import Event
 from PySide6.QtCore import QThread,Signal,Qt,QTimer
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLineEdit,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
+from PySide6.QtGui import QFont,QColor
+from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLineEdit,QProgressBar,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
 from .engine import Session
 class Worker(QThread):
     ready=Signal(object);done=Signal(str,object);failed=Signal(str);progress=Signal(str,object)
@@ -32,7 +32,7 @@ class Worker(QThread):
 class Window(QWidget):
     def __init__(self,state,headless=False):
         super().__init__();self.setWindowTitle("IDA | Information Discovery & Acquisition");self.resize(1180,760)
-        self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None;self.keep_selection=None
+        self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None;self.keep_selection=None;self.fields=[]
         v=QVBoxLayout(self);v.setContentsMargins(22,18,22,18);v.setSpacing(12)
         title=QLabel("Information Discovery & Acquisition");title.setObjectName("heading");v.addWidget(title)
         v.addWidget(QLabel("Discover resources, select what matters, and save organized local files."))
@@ -44,6 +44,11 @@ class Window(QWidget):
         self.dest=QLineEdit(str(Path.home()/"Downloads"/"IDA"));browse=QPushButton("Browse…");self.browse=browse
         browse.clicked.connect(lambda:self.choose());r=QHBoxLayout();r.addWidget(QLabel("Destination"));r.addWidget(self.dest,1);r.addWidget(browse);v.addLayout(r)
         f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Section}/{ContentTitle}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
+        row=QHBoxLayout();row.addWidget(QLabel("Insert variable"));self.variable=QComboBox();row.addWidget(self.variable,1)
+        self.insert_filename=QPushButton("Into filename");self.insert_folder=QPushButton("Into folder");row.addWidget(self.insert_filename);row.addWidget(self.insert_folder);v.addLayout(row)
+        self.insert_filename.clicked.connect(lambda:self.filename.insert(self.variable.currentText()))
+        self.insert_folder.clicked.connect(lambda:self.folders.insert(self.variable.currentText()))
+        self.show_fields([])
         self.advanced=QGroupBox("Metadata fields and presets");self.advanced.setCheckable(True);self.advanced.setChecked(False);av=QVBoxLayout(self.advanced)
         self.field_panel=QWidget();af=QGridLayout(self.field_panel);self.field_name=QLineEdit();self.field_selector=QLineEdit();self.field_mode=QComboBox();self.field_mode.addItems(["text","attribute"]);self.field_attribute=QLineEdit();self.field_fallback=QLineEdit("Unknown")
         af.addWidget(QLabel("Variable"),0,0);af.addWidget(self.field_name,0,1);af.addWidget(QLabel("Selector"),0,2);af.addWidget(self.field_selector,0,3)
@@ -65,11 +70,13 @@ class Window(QWidget):
         self.type_rules={};self.type_kind.currentTextChanged.connect(self.show_type_rule)
         self.type_save.clicked.connect(lambda:self.submit("set_type_rule",self.type_kind.currentText(),self.type_filename.text(),self.type_folders.text()))
         q=QHBoxLayout();q.addWidget(QLabel("Stream quality"));self.quality=QComboBox();self.quality.addItems(["best","720p","480p"]);q.addWidget(self.quality);q.addStretch(1);v.addLayout(q)
-        r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select all");self.clear=QPushButton("Clear selection");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
+        r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select visible");self.clear=QPushButton("Clear visible");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
         for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
-        r.addWidget(self.filter,1);v.addLayout(r)
-        self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setMinimumHeight(220);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
-        r=QHBoxLayout();self.status=QLabel("Starting browser…");self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");self.receipt=QPushButton("Export receipt");r.addWidget(self.status,1);r.addWidget(self.receipt);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
+        r.addWidget(self.filter,1);self.kind_filter=QComboBox();self.kind_filter.addItems(["All types","html","document","image","media","caption","archive","file","unknown"]);r.addWidget(self.kind_filter);v.addLayout(r)
+        self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setMinimumHeight(240);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
+        self.selection_summary=QLabel("0 selected");v.addWidget(self.selection_summary)
+        self.activity=QProgressBar();self.activity.setRange(0,0);self.activity.setTextVisible(False);self.activity.setMaximumHeight(7);v.addWidget(self.activity)
+        r=QHBoxLayout();self.status=QLabel("Starting browser…");self.status.setWordWrap(True);self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");self.receipt=QPushButton("Export receipt");r.addWidget(self.status,1);r.addWidget(self.receipt);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
         self.setStyleSheet("QWidget{font-size:13px} QLabel#heading{font-size:23px;font-weight:600} QPushButton{padding:8px 12px} QLineEdit{padding:6px} QTreeWidget{padding:3px} QHeaderView::section{padding:7px;font-weight:600}")
         self.worker=Worker(state,headless);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
         self.open.clicked.connect(lambda:self.submit("open",self.url.text()))
@@ -85,13 +92,17 @@ class Window(QWidget):
         self.quality.currentTextChanged.connect(lambda value:self.submit("set_media_quality",value) if not self.busy else None)
         self.receipt.clicked.connect(self.save_receipt)
         self.cancel.clicked.connect(self.worker.cancel.set)
-        self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
+        self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter);self.kind_filter.currentTextChanged.connect(lambda _:self.apply_filter(self.filter.text()));self.tree.itemChanged.connect(lambda *_:self.update_summary())
         self.controls(False)
     def show_type_rule(self,*args):
         rule=self.type_rules.get(self.type_kind.currentText(),{})
         self.type_filename.setText(rule.get("filename",""));self.type_folders.setText(rule.get("folders",""))
     def show_fields(self,fields):
-        self.field_status.setText("Available variables: "+", ".join("{"+x["name"]+"}" for x in fields) if fields else "No custom fields")
+        self.fields=fields
+        names=["Title","Section","ContentTitle","ParentTitle","H1","H2","H3","PageTitle","PublishedDate","ModifiedDate","AcquisitionDate","Sequence","Type","Extension","ResourceName","LinkText","Language","MediaGroup"]+[x["name"] for x in fields]
+        current=self.variable.currentText();self.variable.clear();self.variable.addItems(["{"+x+"}" for x in names])
+        if current:self.variable.setCurrentText(current)
+        if hasattr(self,"field_status"):self.field_status.setText("Available variables: "+", ".join("{"+x["name"]+"}" for x in fields) if fields else "No custom fields")
     def start_pick(self):
         item=self.tree.currentItem()
         if not item:self.status.setText("Select a representative webpage in the tree.");return
@@ -112,7 +123,8 @@ class Window(QWidget):
         self.busy=not enabled
         for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset,self.type_save,self.receipt):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled);self.quality.setEnabled(enabled)
-        for w in (self.url,self.scope,self.limit,self.dest,self.browse,self.filename,self.folders,self.advanced,self.type_panel,self.tree):w.setEnabled(enabled)
+        for w in (self.url,self.scope,self.limit,self.dest,self.browse,self.filename,self.folders,self.advanced,self.type_panel,self.tree,self.variable,self.insert_filename,self.insert_folder,self.filter,self.kind_filter):w.setEnabled(enabled)
+        self.activity.setVisible(not enabled)
     def started(self,data):
         self.display(data["rows"]);self.show_fields(data.get("fields",[]));self.type_rules=data.get("type_rules",{});self.show_type_rule()
         settings=data["discovery"]
@@ -141,7 +153,9 @@ class Window(QWidget):
         if isinstance(value,dict) and "media_quality" in value:
             self.quality.blockSignals(True);self.quality.setCurrentText(value["media_quality"]);self.quality.blockSignals(False)
         if isinstance(value,dict) and "fields" in value:self.show_fields(value["fields"])
-        if cmd=="pick_field":self.field_selector.setText(value["rule"]["selector"])
+        if cmd=="pick_field":
+            self.field_selector.setText(value["rule"]["selector"])
+            self.field_selector.setToolTip("Sample: "+value.get("sample","")[:300]+"\nAttributes: "+", ".join(value.get("attributes",[])))
         if cmd=="import_preset":
             p=value["preset"];self.scope.setText(p["scope"]);self.filename.setText(p["filename"]);self.folders.setText(p["folders"])
         if cmd=="preview":self.preview_config=self.submitted_preview
@@ -153,17 +167,19 @@ class Window(QWidget):
     def progress(self,msg,rows):
         self.status.setText(msg);self.display(rows)
     def display(self,rows):
-        self.rows=rows;self.tree.clear();items={}
+        self.rows=rows;self.tree.blockSignals(True);self.tree.clear();items={}
         for r in rows:
             item=QTreeWidgetItem([r.title,r.kind,r.path,r.status]);item.setData(0,Qt.ItemDataRole.UserRole,r.id)
-            item.setToolTip(0,(r.message or r.title)+("\n"+r.media_group if r.media_group else "")+("\nAssembled from "+r.stream.upper() if r.stream else "")+("\nLanguage: "+r.language if r.language else "")+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if (r.id in self.keep_selection if self.keep_selection is not None else r.selected) else Qt.CheckState.Unchecked)
+            item.setToolTip(2,r.path);item.setToolTip(3,r.message or r.status);item.setToolTip(0,(r.message or r.title)+("\n"+r.media_group if r.media_group else "")+("\nAssembled from "+r.stream.upper() if r.stream else "")+("\nLanguage: "+r.language if r.language else "")+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if (r.id in self.keep_selection if self.keep_selection is not None else r.selected) else Qt.CheckState.Unchecked)
             if r.status in ("unsupported","unreachable"):item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            if r.status=="complete":item.setForeground(3,QColor("#168046"))
+            elif r.status in ("failed","unreachable"):item.setForeground(3,QColor("#b42318"))
             items[r.id]=item
         for r in rows:
             item=items[r.id]
             if r.parent in items:items[r.parent].addChild(item)
             else:self.tree.addTopLevelItem(item)
-        self.tree.expandAll();self.apply_filter(self.filter.text())
+        self.tree.expandAll();self.tree.blockSignals(False);self.apply_filter(self.filter.text());self.update_summary()
     def items(self):
         def walk(item):
             yield item
@@ -171,12 +187,22 @@ class Window(QWidget):
         for j in range(self.tree.topLevelItemCount()):yield from walk(self.tree.topLevelItem(j))
     def selected(self):return [i.data(0,Qt.ItemDataRole.UserRole) for i in self.items() if i.checkState(0)==Qt.CheckState.Checked]
     def set_checks(self,on):
+        self.tree.blockSignals(True)
         for i in self.items():
-            if i.flags()&Qt.ItemFlag.ItemIsUserCheckable:i.setCheckState(0,Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            if not i.isHidden() and self.matches(i) and i.flags()&Qt.ItemFlag.ItemIsUserCheckable:i.setCheckState(0,Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        self.tree.blockSignals(False);self.update_summary()
+    def matches(self,item):
+        value=self.filter.text().casefold();kind=self.kind_filter.currentText()
+        return (kind=="All types" or item.text(1)==kind) and (not value or value in " ".join(item.text(j) for j in range(4)).casefold())
     def apply_filter(self,value):
         for i in reversed(list(self.items())):
-            match=not value or value.casefold() in " ".join(i.text(j) for j in range(4)).casefold() or any(not i.child(j).isHidden() for j in range(i.childCount()))
-            i.setHidden(not match)
+            i.setHidden(not(self.matches(i) or any(not i.child(j).isHidden() for j in range(i.childCount()))))
+        self.update_summary()
+    def update_summary(self):
+        if hasattr(self,"selection_summary"):
+            chosen=set(self.selected());done=sum(r.id in chosen and r.status=="complete" for r in self.rows)
+            visible=sum(not i.isHidden() and self.matches(i) for i in self.items())
+            self.selection_summary.setText(f"{len(chosen)} selected · {done} complete · {visible} matching / {len(self.rows)} resources")
     def closeEvent(self,event):
         self.worker.cancel.set();self.worker.queue.put(("close",()))
         if self.worker.wait(45000):event.accept()

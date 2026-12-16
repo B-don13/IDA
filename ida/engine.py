@@ -6,7 +6,7 @@ from email.message import Message
 import os,re,mimetypes,json,hashlib,time
 from http.cookiejar import Cookie
 from threading import Event
-from datetime import date
+from datetime import date,datetime,timezone
 import httpx
 from playwright.sync_api import sync_playwright
 from .model import Resource,Store,identity,public_url,plan_paths,digest,scope_matcher
@@ -114,11 +114,14 @@ class Session:
         data=self.page.evaluate("""() => ({
            title:document.title, h1:document.querySelector('h1')?.innerText||document.title,
            h2:document.querySelector('h2')?.innerText||'',h3:document.querySelector('h3')?.innerText||'',
+           published:document.querySelector('meta[property="article:published_time"],meta[itemprop="datePublished"]')?.content||document.querySelector('time[itemprop="datePublished"]')?.getAttribute("datetime")||"",
+           modified:document.querySelector('meta[property="article:modified_time"],meta[itemprop="dateModified"]')?.content||document.querySelector('time[itemprop="dateModified"]')?.getAttribute("datetime")||"",
            links:[...document.querySelectorAll('a[href]')].map(a=>({url:a.href,label:a.innerText.trim(),media:false})),
            embedded:[...document.querySelectorAll('video[src],audio[src],video source[src],audio source[src],track[src]')].map(e=>{
                const player=e.closest('video,audio');const index=[...document.querySelectorAll('video,audio')].indexOf(player);
                const group=player?(player.tagName==='AUDIO'?'Audio ':'Video ')+(index+1):'';
-               const format=(e.getAttribute('type')||e.src.split('?')[0].split('.').pop()).replace(/^(video|audio)\//,'').toUpperCase();
+               const raw=(e.getAttribute('type')||e.src.split('?')[0].split('.').pop()).toLowerCase();
+               const format=raw.includes('mpegurl')||raw==='m3u8'?'HLS':raw.includes('dash+xml')||raw==='mpd'?'DASH':raw.replace(/^(video|audio)\//,'').toUpperCase();
                return {url:e.src,label:e.tagName==='TRACK'?(e.label||e.srclang||'Captions'):(group||'Media')+' - '+format,
                    media:true,language:e.srclang||"",group:group,duration:player&&Number.isFinite(player.duration)&&player.duration>0?player.duration:null};
            })
@@ -180,7 +183,7 @@ class Session:
                         uid=identity(final,state=action)
                         title=data["h1"] or name
                         if action:title+=" — "+action
-                        row=Resource(uid,final,"html",title,parent,context,"html",mime,name,metadata={"PageTitle":data["title"],"H1":data["h1"],"H2":data["h2"],"H3":data["h3"]},action=action)
+                        row=Resource(uid,final,"html",title,parent,context,"html",mime,name,metadata={"PageTitle":data["title"],"H1":data["h1"],"H2":data["h2"],"H3":data["h3"],"PublishedDate":data["published"],"ModifiedDate":data["modified"]},action=action)
                         self.store.put(row)
                         seen.add(page_key)
                         if not action:
@@ -220,7 +223,8 @@ class Session:
         old=self.store.get("destination")
         if old and str(Path(dest).resolve())!=old and any(r.status in ("complete","staged") for r in rows):
             raise ValueError("This run already contains acquired files. Start a new discovery for a different destination.")
-        for r in rows:r.metadata={**(r.metadata or {}),"AcquisitionDate":date.today().isoformat()}
+        for r in rows:
+            if r.status not in ("complete","staged"):r.metadata={**(r.metadata or {}),"AcquisitionDate":date.today().isoformat()}
         plan_paths(rows,dest,filename,folders,self.store.get("type_rules",{}))
         for r in rows:self.store.put(r)
         self.store.save("destination",str(Path(dest).resolve()))
@@ -235,7 +239,7 @@ class Session:
         return {"type_rules":rules}
     def define_field(self,name,selector,mode,attribute,fallback):
         name=name.strip();selector=selector.strip();attribute=attribute.strip()
-        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate","Language","MediaGroup"}
+        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3","Sequence","ResourceName","AcquisitionDate","Language","MediaGroup","PublishedDate","ModifiedDate"}
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or name in reserved:raise ValueError("Use a new variable name (letters, digits, underscore).")
         if not selector or mode not in ("text","attribute") or (mode=="attribute" and not attribute):raise ValueError("Choose a selector and, for attribute mode, its attribute name.")
         rule={"name":name,"selector":selector,"mode":mode,"attribute":attribute,"fallback":fallback.strip() or "Unknown"}
@@ -359,10 +363,15 @@ class Session:
                     kind,ext,_,_=classify(res.headers,str(res.url))
                     if kind=="html" or (r.ext!="bin" and ext!=r.ext):
                         raise ValueError("Unexpected response type. Open the browser, sign in if needed, then retry.")
+                    total=int(res.headers.get("content-length") or 0) if not res.headers.get("content-encoding") else 0
+                    received=0;last=time.monotonic()
                     with part.open("wb") as f:
                         for chunk in res.iter_bytes(65536):
                             if self.stop.is_set():raise InterruptedError("Cancelled")
-                            f.write(chunk)
+                            f.write(chunk);received+=len(chunk)
+                            if time.monotonic()-last>=.75:
+                                self.report(f"Downloading {r.title}: {received/1048576:.1f} MiB"+(f" / {total/1048576:.1f} MiB" if total else ""))
+                                last=time.monotonic()
                     if res.headers.get("content-length") and not res.headers.get("content-encoding"):
                         if part.stat().st_size!=int(res.headers["content-length"]):raise RuntimeError("Incomplete transfer")
         except (httpx.HTTPStatusError,httpx.TransportError):
@@ -392,9 +401,10 @@ class Session:
             target=dest/r.path;part=target.with_name("."+target.name+"."+r.id+".part")
             if r.status=="complete" and target.is_file() and digest(target)==r.digest:continue
             try:
+                self.report("Acquiring "+r.title)
                 target.parent.mkdir(parents=True,exist_ok=True)
                 if r.status=="staged" and target.is_file() and digest(target)==r.digest:
-                    r.status="complete";part.unlink(missing_ok=True);self.store.put(r);continue
+                    r.status="complete";r.acquired_at=r.acquired_at or datetime.now(timezone.utc).isoformat();part.unlink(missing_ok=True);self.store.put(r);continue
                 if target.exists():raise FileExistsError("Output already exists; choose a different path")
                 if not(r.status=="staged" and part.is_file() and digest(part)==r.digest):
                     part.unlink(missing_ok=True)
@@ -402,16 +412,18 @@ class Session:
                     elif r.stream:
                         parent=next((p for p in rows if p.id==r.parent),None)
                         referer=parent.url if parent else self.page.url
-                        r.media_info=media.assemble(r.url,part,self.ctx.cookies([r.url]),referer,self.useragent,self.stop,self.store.get("media_quality","best"))
+                        r.media_info=media.assemble(r.url,part,self.ctx.cookies([r.url]),referer,self.useragent,self.stop,self.store.get("media_quality","best"),lambda elapsed:self.report(f"Assembling {r.title}: {elapsed:.0f}s"))
                     else:
                         self.transfer(r,part)
-                        if r.kind=="media":r.media_info=media.validate(part,self.stop,"audio" if r.mime.startswith("audio/") else "video",r.expected_duration)
+                        if r.kind=="media":
+                            self.report("Validating playback: "+r.title)
+                            r.media_info=media.validate(part,self.stop,"audio" if r.mime.startswith("audio/") else "video",r.expected_duration)
                     if self.stop.is_set():raise InterruptedError("Cancelled")
                     r.digest=digest(part);r.status="staged";self.store.put(r)
                 # Atomic non-overwrite promotion on NTFS or normal POSIX hard-link filesystem.
                 if os.name=="nt":os.rename(part,target)
                 else:os.link(part,target);part.unlink()
-                r.status="complete";r.message="";self.store.put(r)
+                r.status="complete";r.acquired_at=datetime.now(timezone.utc).isoformat();r.message="";self.store.put(r)
             except Exception as e:
                 if r.status!="staged":
                     part.unlink(missing_ok=True)
@@ -419,7 +431,7 @@ class Session:
                 r.message=str(e) if isinstance(e,(FileExistsError,InterruptedError,ValueError)) else "Acquisition failed ("+type(e).__name__+"); check session and retry"
                 self.store.put(r)
             self.report(r.title+": "+r.status)
-        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
+        receipt=[{"source":public_url(r.url),"action":r.action,"id":r.id,"parent":r.parent,"type":r.kind,"representation":"assembled" if r.stream else "original" if r.kind!="html" else "rendered","media":r.media_info,"language":r.language,"media_group":r.media_group,"acquired_at":r.acquired_at,"path":r.path,"status":r.status,"sha256":r.digest if r.status=="complete" else ""} for r in self.store.rows() if r.selected]
         self.report("Acquisition stopped" if self.stop.is_set() else "Acquisition finished · "+str(sum(x["status"]=="complete" for x in receipt))+" complete, "+str(sum(x["status"]!="complete" for x in receipt))+" remaining")
         self.store.save("receipt",receipt)
         receipt_path=self.state/"receipt.json";tmp=receipt_path.with_suffix(".json.tmp")

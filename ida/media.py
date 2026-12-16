@@ -20,15 +20,18 @@ def validate(path,stop,expected="video",duration=None):
     run([ffmpeg,"-nostdin","-v","error","-xerror","-i",str(path),"-map","0:v?","-map","0:a?","-f","null","-"],stop)
     return {"tracks":sorted(streams),"duration":seconds,"assembled":False}
 
-def run(cmd,stop,payload=None):
+def run(cmd,stop,payload=None,progress=None):
     flags=(subprocess.CREATE_NEW_PROCESS_GROUP|subprocess.CREATE_NO_WINDOW) if os.name=="nt" else 0
     with tempfile.TemporaryFile() as result:
         process=subprocess.Popen(cmd,stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,stdout=result,stderr=subprocess.DEVNULL,creationflags=flags,start_new_session=os.name!="nt")
         try:
             if payload is not None:
                 process.stdin.write(json.dumps(payload).encode("utf-8"));process.stdin.close()
+            start=last=time.monotonic()
             while process.poll() is None:
                 if stop.wait(.15):raise InterruptedError("Cancelled media operation")
+                now=time.monotonic()
+                if progress and now-last>=2:progress(now-start);last=now
             if process.returncode:raise RuntimeError("Media processing failed; unsupported, unavailable or incomplete stream")
             result.seek(0);return result.read().decode("utf-8","replace")
         finally:
@@ -40,11 +43,11 @@ def run(cmd,stop,payload=None):
                     except ProcessLookupError:pass
                 process.wait(timeout=15)
 
-def assemble(url,part,cookies,referer,useragent,stop,quality="best"):
+def assemble(url,part,cookies,referer,useragent,stop,quality="best",progress=None):
     if not tools_available():raise RuntimeError("FFmpeg runtime missing")
     with tempfile.TemporaryDirectory(prefix="ida-media-",dir=part.parent) as tmp:
         cmd=[str(Path(sys.executable).with_name("IDA-worker.exe")),"--media-worker"] if getattr(sys,"frozen",False) else [sys.executable,"-m","ida.media"]
-        result=json.loads(run(cmd,stop,{"url":url,"tmp":tmp,"cookies":cookies,"referer":referer,"useragent":useragent,"quality":quality}))
+        result=json.loads(run(cmd,stop,{"url":url,"tmp":tmp,"cookies":cookies,"referer":referer,"useragent":useragent,"quality":quality},progress))
         output=Path(tmp)/result["file"]
         if not output.is_file():raise RuntimeError("Media engine produced no complete file")
         shutil.move(output,part)
