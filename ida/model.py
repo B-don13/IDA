@@ -31,7 +31,13 @@ def segment(s):
     s=unicodedata.normalize("NFC",str(s))
     s=re.sub(r'[\\/:*?"<>|\x00-\x1f]+',"-",s).strip(" .")
     if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",s,re.I):s="_"+s
-    return s[:100].rstrip(" .") or "Untitled"
+    # Leave room for the extension, collision suffix and durable staging filename.
+    return s[:100].encode("utf-8")[:180].decode("utf-8","ignore").rstrip(" .") or "Untitled"
+
+def output_extension(ext):
+    if not ext:return ""
+    ext=unicodedata.normalize("NFC",ext)
+    return "."+ext if re.fullmatch(r"[\w+-]{1,24}",ext) and len(ext.encode("utf-8"))<=24 else ".bin"
 
 def render(rule,fields):
     parts=[]
@@ -90,8 +96,9 @@ def plan_paths(rows,destination,filename,folders,type_rules=None):
         raw=render(rule.get("filename") or filename,f)
         # Folder separators belong to the template, not to metadata values.
         directory=[segment(render(x,f)) for x in rule.get("folders",folders).replace("\\","/").split("/") if x.strip()]
-        ext="."+r.ext if r.ext else ""
-        stem=segment(raw[:-len(ext)] if ext and raw.lower().endswith(ext.lower()) else raw)
+        source_ext="."+r.ext if r.ext else ""
+        ext=output_extension(r.ext)
+        stem=segment(raw[:-len(source_ext)] if source_ext and raw.lower().endswith(source_ext.lower()) else raw)
         parent=Path(*directory)
         candidate=parent/(stem+ext)
         n=2
