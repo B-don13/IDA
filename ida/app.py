@@ -43,7 +43,14 @@ class Window(QWidget):
         scope=QHBoxLayout();scope.addWidget(QLabel("Scope (path pattern)"));scope.addWidget(self.scope,1);scope.addWidget(QLabel("Items per pass"));scope.addWidget(self.limit);v.addLayout(scope)
         self.dest=QLineEdit(str(Path.home()/"Downloads"/"IDA"));browse=QPushButton("Browse…")
         browse.clicked.connect(lambda:self.choose());r=QHBoxLayout();r.addWidget(QLabel("Destination"));r.addWidget(self.dest,1);r.addWidget(browse);v.addLayout(r)
-        f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Parent}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
+        f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Section}/{ContentTitle}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
+        self.advanced=QGroupBox("Metadata fields and presets");self.advanced.setCheckable(True);self.advanced.setChecked(False);av=QVBoxLayout(self.advanced)
+        self.field_panel=QWidget();af=QFormLayout(self.field_panel);self.field_name=QLineEdit();self.field_selector=QLineEdit();self.field_mode=QComboBox();self.field_mode.addItems(["text","attribute"]);self.field_attribute=QLineEdit();self.field_fallback=QLineEdit("Unknown")
+        af.addRow("Variable",self.field_name);af.addRow("Selector (or pick visually)",self.field_selector);af.addRow("Extract",self.field_mode);af.addRow("Attribute name",self.field_attribute);af.addRow("Missing value",self.field_fallback)
+        row=QHBoxLayout();self.pick=QPushButton("Pick in browser");self.savefield=QPushButton("Save field");self.evaluate=QPushButton("Evaluate fields")
+        self.savepreset=QPushButton("Save preset");self.loadpreset=QPushButton("Load preset")
+        for button in (self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset):row.addWidget(button)
+        af.addRow(row);self.field_status=QLabel("No custom fields");af.addRow(self.field_status);av.addWidget(self.field_panel);self.field_panel.hide();self.advanced.toggled.connect(self.field_panel.setVisible);v.addWidget(self.advanced)
         r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select all");self.clear=QPushButton("Clear selection");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
         for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
         r.addWidget(self.filter,1);v.addLayout(r)
@@ -56,18 +63,35 @@ class Window(QWidget):
         self.resume.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),True))
         self.preview.clicked.connect(lambda:self.submit("preview",self.dest.text(),self.filename.text(),self.folders.text(),self.selected()))
         self.acquire.clicked.connect(self.start_acquire)
+        self.pick.clicked.connect(self.start_pick)
+        self.savefield.clicked.connect(lambda:self.submit("define_field",self.field_name.text(),self.field_selector.text(),self.field_mode.currentText(),self.field_attribute.text(),self.field_fallback.text()))
+        self.evaluate.clicked.connect(lambda:self.submit("apply_fields"))
+        self.savepreset.clicked.connect(self.save_preset)
+        self.loadpreset.clicked.connect(self.load_preset)
         self.cancel.clicked.connect(self.worker.cancel.set)
         self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
         self.controls(False)
+    def show_fields(self,fields):
+        self.field_status.setText("Available variables: "+", ".join("{"+x["name"]+"}" for x in fields) if fields else "No custom fields")
+    def start_pick(self):
+        item=self.tree.currentItem()
+        if not item:self.status.setText("Select a representative webpage in the tree.");return
+        self.submit("pick_field",item.data(0,Qt.ItemDataRole.UserRole),self.field_name.text(),self.field_mode.currentText(),self.field_attribute.text(),self.field_fallback.text())
+    def save_preset(self):
+        path,_=QFileDialog.getSaveFileName(self,"Save website preset","","IDA preset (*.json)")
+        if path:self.submit("export_preset",path,self.scope.text(),self.filename.text(),self.folders.text())
+    def load_preset(self):
+        path,_=QFileDialog.getOpenFileName(self,"Open website preset","","IDA preset (*.json)")
+        if path:self.submit("import_preset",path)
     def choose(self):
         path=QFileDialog.getExistingDirectory(self,"Select output folder",self.dest.text())
         if path:self.dest.setText(path)
     def controls(self,enabled):
         self.busy=not enabled
-        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear):w.setEnabled(enabled)
+        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear,self.pick,self.savefield,self.evaluate,self.savepreset,self.loadpreset):w.setEnabled(enabled)
         self.cancel.setEnabled(not enabled)
     def started(self,data):
-        self.display(data["rows"])
+        self.display(data["rows"]);self.show_fields(data.get("fields",[]))
         settings=data["discovery"]
         if settings:self.url.setText(settings["start"]);self.scope.setText(settings["scope"])
         if data["destination"]:self.dest.setText(data["destination"])
@@ -85,6 +109,11 @@ class Window(QWidget):
     def finished(self,cmd,value):
         self.last=(cmd,value)
         if isinstance(value,list):self.display(value)
+        if cmd in ("define_field","pick_field","apply_fields","import_preset"):self.preview_config=None
+        if isinstance(value,dict) and "fields" in value:self.show_fields(value["fields"])
+        if cmd=="pick_field":self.field_selector.setText(value["rule"]["selector"])
+        if cmd=="import_preset":
+            p=value["preset"];self.scope.setText(p["scope"]);self.filename.setText(p["filename"]);self.folders.setText(p["folders"])
         if cmd=="preview":self.preview_config=(self.dest.text(),self.filename.text(),self.folders.text())
         if cmd not in ("discover","acquire"):self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
         self.controls(True)
@@ -96,9 +125,11 @@ class Window(QWidget):
         self.rows=rows;self.tree.clear();items={}
         for r in rows:
             item=QTreeWidgetItem([r.title,r.kind,r.path,r.status]);item.setData(0,Qt.ItemDataRole.UserRole,r.id)
-            item.setToolTip(0,r.message or r.title);item.setCheckState(0,Qt.CheckState.Checked if r.selected else Qt.CheckState.Unchecked)
+            item.setToolTip(0,(r.message or r.title)+("\nMetadata: "+", ".join(k+": "+v for k,v in r.issues.items()) if r.issues else ""));item.setCheckState(0,Qt.CheckState.Checked if r.selected else Qt.CheckState.Unchecked)
             if r.status in ("unsupported","unreachable"):item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             items[r.id]=item
+        for r in rows:
+            item=items[r.id]
             if r.parent in items:items[r.parent].addChild(item)
             else:self.tree.addTopLevelItem(item)
         self.tree.expandAll();self.apply_filter(self.filter.text())

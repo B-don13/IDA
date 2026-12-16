@@ -48,9 +48,28 @@ def test(app,label,url,scope,auth=False):
             check("real RFC mixed discovery",{"html","pdf","txt"}.issubset({r.ext for r in rows}),[(r.title,r.ext) for r in rows])
             chosen=[next(r.id for r in rows if r.ext==ext) for ext in ("html","pdf","txt")]
         for i in w.items():i.setCheckState(0,Qt.CheckState.Checked if i.data(0,Qt.ItemDataRole.UserRole) in chosen else Qt.CheckState.Unchecked)
+        if auth:
+            representative=next(r.id for r in rows if r.title=="SELECT statement")
+            w.submit("test",lambda s:s.pick_field(representative,"LessonName","text","","Unknown","h1"))
+            wait(app,lambda:w.last and w.last[0]=="test",w);check("actual browser click defines reusable heading",w.last[1]["rule"]["selector"]=="h1")
+            w.submit("test",lambda s:s.pick_field(representative,"LessonDate","attribute","datetime","Undated","time"))
+            wait(app,lambda:w.last and w.last[0]=="test",w);check("actual browser click defines reusable date",w.last[1]["rule"]["selector"]=="time[datetime]")
+            rows=click(app,w,w.evaluate,"apply_fields")
+            lesson_rows=[r for r in rows if r.title in ("SELECT statement","WHERE clause","Inner joins")]
+            check("independent heading and date fields reused",len({r.metadata["LessonDate"] for r in lesson_rows})==3 and all(r.metadata["LessonName"]==r.title for r in lesson_rows))
+            check("document context inherits actual lesson metadata",all(r.metadata["LessonName"]==r.context for r in rows if r.ext in ("pdf","docx")))
+            check("missing metadata explicit",any(r.issues and r.issues.get("LessonDate")=="Missing" for r in rows))
+            preset=OUT/"fixture-preset.json"
+            w.submit("test",lambda s:s.export_preset(str(preset),w.scope.text(),"{LessonDate} - {Title}","{Section}/{ContentTitle}"))
+            wait(app,lambda:w.last and w.last[0]=="test",w)
+            w.submit("test",lambda s:s.import_preset(str(preset)))
+            wait(app,lambda:w.last and w.last[0]=="test",w);check("preset roundtrip retains independent field definitions",len(w.last[1]["fields"])==2)
         w.filename.setText("{Title} - {Type}")
-        w.folders.setText("{Parent}")
+        w.folders.setText("{Section}/{ContentTitle}")
         rows=click(app,w,w.preview,"preview");check(label+" preview selected paths",all(r.path for r in rows if r.selected))
+        if auth:
+            lookup={r.id:r for r in rows}
+            check("lesson and its selected documents share actual proposed folder",all(Path(r.path).parent==Path(lookup[r.parent].path).parent for r in rows if r.ext in ("pdf","docx")))
         w.grab().save(str(OUT/(label+"-preview.png")))
         rows=click(app,w,w.acquire,"acquire")
         completed=[r for r in rows if r.status=="complete"]
@@ -63,6 +82,9 @@ def test(app,label,url,scope,auth=False):
         first={r.path:digest(OUT/label/r.path) for r in completed}
         rows=click(app,w,w.acquire,"acquire")
         check(label+" retry preserves successful bytes",first=={r.path:digest(OUT/label/r.path) for r in rows if r.status=="complete"})
+        if auth:
+            itemmap={i.data(0,Qt.ItemDataRole.UserRole):i for i in w.items()}
+            check("resource tree preserves media and document parents after acquisition",all(itemmap[r.id].parent() is not None and itemmap[r.id].parent().data(0,Qt.ItemDataRole.UserRole)==r.parent for r in rows if r.parent and r.parent in itemmap))
         w.grab().save(str(OUT/(label+"-complete.png")))
     finally:w.close();app.processEvents()
     w=Window(OUT/(label+"-state"),headless=True);w.show();wait(app,lambda:not w.busy,w)

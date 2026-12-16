@@ -47,12 +47,17 @@ class Resource:
     path:str=""
     digest:str=""
     metadata:dict=None
+    issues:dict=None
     def fields(self):
-        return {"Title":self.title,"Parent":self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
+        return {"Title":self.title,"Parent":self.context or self.title,"ParentTitle":self.context or self.title,"ContentTitle":self.title if self.kind=="html" else self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
 
 def plan_paths(rows,destination,filename,folders):
     dest=Path(destination)
     occupied=set()
+    byid={r.id:r for r in rows}
+    for r in rows:
+        page=r if r.kind=="html" else byid.get(r.parent,r)
+        r.metadata={**(r.metadata or {}),"Section":page.context or page.title,"ContentTitle":page.title,"ParentTitle":r.context or r.title}
     for r in rows:
         if r.status in ("complete","staged") and r.path:occupied.add(r.path.casefold())
     for r in rows:
@@ -84,7 +89,7 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.commit()
     def put(self,r):
-        self.db.execute("INSERT OR REPLACE INTO resources VALUES (?,?)",(r.id,json.dumps(asdict(r),ensure_ascii=False)));self.db.commit()
+        self.db.execute("INSERT INTO resources VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",(r.id,json.dumps(asdict(r),ensure_ascii=False)));self.db.commit()
     def rows(self):
         return [Resource(**json.loads(x[0])) for x in self.db.execute("SELECT body FROM resources ORDER BY rowid")]
     def save(self,k,v):
@@ -93,5 +98,5 @@ class Store:
         x=self.db.execute("SELECT value FROM state WHERE key=?",(k,)).fetchone()
         return json.loads(x[0]) if x else default
     def reset(self):
-        self.db.execute("DELETE FROM resources");self.db.execute("DELETE FROM state");self.db.commit()
+        self.db.execute("DELETE FROM resources");self.db.execute("DELETE FROM state WHERE key NOT IN ('fields','type_rules')");self.db.commit()
     def close(self):self.db.close()

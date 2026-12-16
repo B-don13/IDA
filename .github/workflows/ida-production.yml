@@ -33,9 +33,11 @@ jobs:
       - run: npm run build:capture
       - name: Syntax checks
         run: python -m compileall -q ida tests
-      - name: Native Linux UI
+      - name: Linux Qt functional integration
         if: runner.os == 'Linux'
-        run: xvfb-run -a python tests/integrated.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/integrated.py
       - name: Native Windows UI
         if: runner.os == 'Windows'
         run: python tests/integrated.py

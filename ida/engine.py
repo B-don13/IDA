@@ -3,7 +3,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit,urldefrag,unquote
 from email.message import Message
-import os,re,mimetypes,json,hashlib
+import os,re,mimetypes,json,hashlib,time
 from http.cookiejar import Cookie
 from threading import Event
 import httpx
@@ -26,7 +26,7 @@ def classify(headers,url):
 class Session:
     def __init__(self,state,headless=False,notify=lambda *a:None):
         self.state=Path(state);self.state.mkdir(parents=True,exist_ok=True)
-        self.notify=notify;self.stop=Event()
+        self.notify=notify;self.stop=Event();self.headless=headless
         self.store=Store(self.state/"run.sqlite")
         if not CAPTURE.exists() or not FRAMES.exists():raise RuntimeError("Capture bundle missing. Run npm run build:capture.")
         self.p=sync_playwright().start()
@@ -37,7 +37,7 @@ class Session:
     def close(self):
         self.ctx.close();self.p.stop();self.store.close()
     def restore(self):
-        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[]))}
+        return {"rows":self.store.rows(),"discovery":self.store.get("discovery",{}),"destination":self.store.get("destination"),"templates":self.store.get("templates",{}),"pending":len(self.store.get("frontier",[])),"fields":self.store.get("fields",[])}
     def open(self,url):
         self.page.goto(url,wait_until="domcontentloaded",timeout=30000)
         return public_url(self.page.url)
@@ -158,6 +158,108 @@ class Session:
         self.store.save("destination",str(Path(dest).resolve()))
         self.store.save("templates",{"filename":filename,"folders":folders})
         return rows
+    def define_field(self,name,selector,mode,attribute,fallback):
+        name=name.strip();selector=selector.strip();attribute=attribute.strip()
+        reserved={"Title","Parent","ParentTitle","ContentTitle","Section","Type","Extension","LinkText","PageTitle","H1","H2","H3"}
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",name) or name in reserved:raise ValueError("Use a new variable name (letters, digits, underscore).")
+        if not selector or mode not in ("text","attribute") or (mode=="attribute" and not attribute):raise ValueError("Choose a selector and, for attribute mode, its attribute name.")
+        rule={"name":name,"selector":selector,"mode":mode,"attribute":attribute,"fallback":fallback.strip() or "Unknown"}
+        fields=[r for r in self.store.get("fields",[]) if r["name"]!=name]+[rule]
+        self.store.save("fields",fields)
+        return {"fields":fields,"rule":rule}
+    def pick_field(self,rid,name,mode,attribute,fallback,auto_selector=None):
+        rows=self.store.rows();byid={r.id:r for r in rows}
+        r=byid.get(rid)
+        if r and r.kind!="html":r=byid.get(r.parent)
+        if not r or r.kind!="html":raise ValueError("Select a discovered webpage first.")
+        resp=self.page.goto(r.url,wait_until="load",timeout=30000)
+        if not resp or not resp.ok:raise ValueError("Representative page is not available.")
+        self.expand()
+        self.page.evaluate("""() => {
+          window.idaPicked=null;
+          let old=null, outline='';
+          const restore=()=>{if(old){old.style.outline=outline;old=null;}};
+          const over=e=>{restore();let x=e.composedPath()[0];if(x instanceof HTMLElement){old=x;outline=x.style.outline;x.style.outline='2px solid #2684ff';}};
+          const cleanup=()=>{restore();document.removeEventListener('mouseover',over,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);};
+          const key=e=>{if(e.key==='Escape'){e.preventDefault();window.idaPicked={cancelled:true};cleanup();}};
+          const click=e=>{e.preventDefault();e.stopImmediatePropagation();const el=e.composedPath()[0];const tag=el.localName;
+            if(!tag){window.idaPicked={cancelled:true};cleanup();return;}
+            const opts=[];
+            if(el.hasAttribute('datetime'))opts.push(tag+'[datetime]');
+            for(const a of el.attributes)if(a.name.startsWith('data-'))opts.push(tag+'['+CSS.escape(a.name)+']');
+            opts.push(tag);
+            for(const c of el.classList)opts.push(tag+'.'+CSS.escape(c));
+            if(el.id)opts.push('#'+CSS.escape(el.id));
+            const path=[];let node=el;
+            while(node&&node.nodeType===1){let s=node.localName;if(node.id){path.unshift('#'+CSS.escape(node.id));break;}if(node.parentElement){const peers=[...node.parentElement.children].filter(x=>x.localName===s);if(peers.length>1)s+=':nth-of-type('+(peers.indexOf(node)+1)+')';}path.unshift(s);node=node.parentElement;}
+            opts.push(path.join(' > '));
+            const selector=opts.find(s=>{try{return document.querySelectorAll(s).length===1&&document.querySelector(s)===el;}catch{return false;}});
+            window.idaPicked={selector:selector||null,text:el.innerText||'',attributes:[...el.attributes].map(a=>a.name)};cleanup();
+          };
+          window.idaPickerCleanup=cleanup;document.addEventListener('mouseover',over,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+        }""")
+        try:
+            self.page.bring_to_front()
+            self.notify("Click a field in the browser; Escape or Stop cancels.",rows)
+            if auto_selector and self.headless:self.page.locator(auto_selector).click()
+            end=time.monotonic()+180
+            picked=None
+            while not picked and not self.stop.is_set() and time.monotonic()<end:
+                picked=self.page.evaluate("window.idaPicked");self.page.wait_for_timeout(100)
+            if not picked or picked.get("cancelled"):raise ValueError("Field selection cancelled.")
+            if not picked.get("selector"):raise ValueError("No reusable selector found; enter a selector manually.")
+            result=self.define_field(name,picked["selector"],mode,attribute,fallback)
+            result["sample"]=picked["text"];result["attributes"]=picked["attributes"]
+            return result
+        finally:
+            try:self.page.evaluate("window.idaPickerCleanup?.()")
+            except Exception:pass
+    def apply_fields(self):
+        rules=self.store.get("fields",[])
+        if not rules:raise ValueError("Define a metadata field first.")
+        rows=self.store.rows();byid={r.id:r for r in rows};cache={}
+        for r in rows:
+            if self.stop.is_set():break
+            if r.kind!="html" or r.status=="unreachable":continue
+            values={};issues={}
+            try:
+                resp=self.page.goto(r.url,wait_until="load",timeout=30000)
+                if not resp or not resp.ok or self.page.locator("input[type=password]").count():raise RuntimeError("Page unavailable")
+                self.expand()
+                for rule in rules:
+                    name=rule["name"];loc=self.page.locator(rule["selector"])
+                    try:
+                        count=loc.count()
+                        if count!=1:raise ValueError("Missing" if count==0 else "Ambiguous")
+                        value=loc.inner_text() if rule["mode"]=="text" else loc.get_attribute(rule["attribute"])
+                        if not value or not value.strip():raise ValueError("Empty")
+                        values[name]=value.strip()
+                    except Exception as e:
+                        values[name]=rule["fallback"];issues[name]=str(e) if isinstance(e,ValueError) else "Selector failed"
+            except Exception:
+                for rule in rules:values[rule["name"]]=rule["fallback"];issues[rule["name"]]="Page unavailable"
+            r.metadata={**(r.metadata or {}),**values};r.issues=issues;cache[r.id]=(values,issues);self.store.put(r)
+            self.report("Metadata: "+r.title)
+        for r in rows:
+            if r.kind=="html":continue
+            values,issues=cache.get(r.parent,({x["name"]:x["fallback"] for x in rules},{x["name"]:"Parent not evaluated" for x in rules}))
+            r.metadata={**(r.metadata or {}),**values};r.issues=issues;self.store.put(r)
+        self.report("Metadata evaluated. Preview output paths.")
+        return self.store.rows()
+    def export_preset(self,path,scope,filename,folders):
+        payload={"version":1,"scope":scope,"filename":filename,"folders":folders,"fields":self.store.get("fields",[])}
+        with Path(path).open("x",encoding="utf-8") as f:json.dump(payload,f,indent=2,ensure_ascii=False)
+        return {"preset":payload}
+    def import_preset(self,path):
+        payload=json.loads(Path(path).read_text(encoding="utf-8"))
+        if payload.get("version")!=1 or not all(isinstance(payload.get(x),str) for x in ("scope","filename","folders")) or not isinstance(payload.get("fields"),list):raise ValueError("Invalid IDA preset.")
+        old=self.store.get("fields",[])
+        self.store.save("fields",[])
+        try:
+            for rule in payload["fields"]:self.define_field(rule["name"],rule["selector"],rule["mode"],rule["attribute"],rule["fallback"])
+        except Exception:
+            self.store.save("fields",old);raise ValueError("Invalid metadata rule in preset.")
+        return {"preset":payload,"fields":self.store.get("fields",[])}
     def capture(self,r,part):
         res=self.page.goto(r.url,wait_until="load",timeout=35000)
         if not res or not res.ok or self.page.locator("input[type=password]").count():raise RuntimeError("Sign in again or page unavailable")
