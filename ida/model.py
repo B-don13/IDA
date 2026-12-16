@@ -1,0 +1,97 @@
+"""Shared resource, path planning and run persistence contracts."""
+from dataclasses import dataclass, asdict
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+import hashlib, json, re, sqlite3, string, unicodedata
+
+def identity(url,parent="",state=""):
+    return hashlib.sha256(json.dumps([url,parent,state]).encode()).hexdigest()[:24]
+
+def public_url(url):
+    try:
+        p=urlsplit(url)
+        sensitive=re.compile(r"token|sig(nature)?|credential|auth|key|password|session|expires|x-amz|x-goog|policy",re.I)
+        q=[(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True) if not sensitive.search(k)]
+        return urlunsplit((p.scheme,p.netloc.rsplit("@",1)[-1],p.path,urlencode(q),p.fragment))
+    except ValueError:return ""
+
+def segment(s):
+    s=unicodedata.normalize("NFC",str(s))
+    s=re.sub(r'[\\/:*?"<>|\x00-\x1f]+',"-",s).strip(" .")
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",s,re.I):s="_"+s
+    return s[:100].rstrip(" .") or "Untitled"
+
+def render(rule,fields):
+    parts=[]
+    for literal,key,fmt,conversion in string.Formatter().parse(rule):
+        parts.append(literal)
+        if key is not None:
+            if key not in fields or fmt or conversion:raise ValueError("Unknown or invalid field: "+key)
+            parts.append(str(fields[key] or "Unknown"))
+    return "".join(parts)
+
+@dataclass
+class Resource:
+    id:str
+    url:str
+    kind:str
+    title:str
+    parent:str=""
+    context:str=""
+    ext:str=""
+    mime:str=""
+    name:str=""
+    status:str="discovered"
+    message:str=""
+    selected:bool=True
+    path:str=""
+    digest:str=""
+    metadata:dict=None
+    def fields(self):
+        return {"Title":self.title,"Parent":self.context or self.title,"Type":self.kind,"Extension":self.ext,"LinkText":self.name or self.title,**(self.metadata or {})}
+
+def plan_paths(rows,destination,filename,folders):
+    dest=Path(destination)
+    occupied=set()
+    for r in rows:
+        if r.status in ("complete","staged") and r.path:occupied.add(r.path.casefold())
+    for r in rows:
+        if r.status in ("complete","staged","unsupported","unreachable"):continue
+        f=r.fields()
+        raw=render(filename,f)
+        # Folder separators belong to the template, not to metadata values.
+        directory=[segment(render(x,f)) for x in folders.replace("\\","/").split("/") if x.strip()]
+        ext="."+r.ext if r.ext else ""
+        stem=segment(raw[:-len(ext)] if ext and raw.lower().endswith(ext.lower()) else raw)
+        parent=Path(*directory)
+        candidate=parent/(stem+ext)
+        n=2
+        while str(candidate).casefold() in occupied or (dest/candidate).exists():
+            candidate=parent/(stem[:90]+" ("+str(n)+")"+ext);n+=1
+        r.path=str(candidate);occupied.add(r.path.casefold())
+
+def digest(path):
+    h=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
+    return h.hexdigest()
+
+class Store:
+    def __init__(self,path):
+        Path(path).parent.mkdir(parents=True,exist_ok=True)
+        self.db=sqlite3.connect(path)
+        self.db.execute("CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        self.db.commit()
+    def put(self,r):
+        self.db.execute("INSERT OR REPLACE INTO resources VALUES (?,?)",(r.id,json.dumps(asdict(r),ensure_ascii=False)));self.db.commit()
+    def rows(self):
+        return [Resource(**json.loads(x[0])) for x in self.db.execute("SELECT body FROM resources ORDER BY rowid")]
+    def save(self,k,v):
+        self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)",(k,json.dumps(v,ensure_ascii=False)));self.db.commit()
+    def get(self,k,default=None):
+        x=self.db.execute("SELECT value FROM state WHERE key=?",(k,)).fetchone()
+        return json.loads(x[0]) if x else default
+    def reset(self):
+        self.db.execute("DELETE FROM resources");self.db.execute("DELETE FROM state");self.db.commit()
+    def close(self):self.db.close()

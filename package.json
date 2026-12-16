@@ -1,0 +1,1 @@
+{"private":true,"scripts":{"build:capture":"esbuild ida/capture.js --bundle --format=iife --outfile=ida/capture.bundle.js && esbuild ida/frames.js --bundle --format=iife --outfile=ida/frames.bundle.js"},"devDependencies":{"single-file-core":"1.29.2","esbuild":"0.25.12"}}

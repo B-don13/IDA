@@ -1,0 +1,113 @@
+"""Native application entry point, also used by integration tests."""
+import sys,os
+from pathlib import Path
+from queue import Queue
+from threading import Event
+from PySide6.QtCore import QThread,Signal,Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QLineEdit,QPushButton,QTreeWidget,QTreeWidgetItem,QLabel,QFileDialog,QSpinBox,QCheckBox,QComboBox,QGroupBox)
+from .engine import Session
+class Worker(QThread):
+    ready=Signal(object);done=Signal(str,object);failed=Signal(str);progress=Signal(str,object)
+    def __init__(self,state,headless):
+        super().__init__();self.state=state;self.headless=headless;self.queue=Queue();self.cancel=Event()
+    def run(self):
+        session=None
+        try:
+            session=Session(self.state,self.headless,lambda text,rows:self.progress.emit(text,rows))
+            session.stop=self.cancel
+            self.ready.emit(session.store.rows())
+            while True:
+                cmd,args=self.queue.get()
+                if cmd=="close":break
+                try:
+                    if cmd=="test" and self.headless:result=args[0](session)
+                    else:result=getattr(session,cmd)(*args)
+                    self.done.emit(cmd,result)
+                except Exception as e:self.failed.emit(type(e).__name__+": "+str(e) if isinstance(e,ValueError) else type(e).__name__+": operation failed")
+        except Exception as e:self.failed.emit("Browser could not start: "+type(e).__name__)
+        finally:
+            if session:session.close()
+
+class Window(QWidget):
+    def __init__(self,state,headless=False):
+        super().__init__();self.setWindowTitle("IDA | Information Discovery & Acquisition");self.resize(1180,760)
+        self.state=Path(state);self.rows=[];self.busy=False;self.last=None;self.error=None
+        v=QVBoxLayout(self);v.setContentsMargins(22,18,22,18);v.setSpacing(12)
+        title=QLabel("Information Discovery & Acquisition");title.setObjectName("heading");v.addWidget(title)
+        v.addWidget(QLabel("Discover resources, select what matters, and save organized local files."))
+        self.url=QLineEdit();self.url.setPlaceholderText("https://…")
+        self.open=QPushButton("Open browser / sign in");self.discover=QPushButton("Discover");self.resume=QPushButton("Resume discovery")
+        r=QHBoxLayout();r.addWidget(self.url,1);r.addWidget(self.open);r.addWidget(self.discover);r.addWidget(self.resume);v.addLayout(r)
+        self.scope=QLineEdit(".*");self.limit=QSpinBox();self.limit.setRange(1,10000);self.limit.setValue(100)
+        scope=QHBoxLayout();scope.addWidget(QLabel("Scope (path pattern)"));scope.addWidget(self.scope,1);scope.addWidget(QLabel("Items per pass"));scope.addWidget(self.limit);v.addLayout(scope)
+        self.dest=QLineEdit(str(Path.home()/"Downloads"/"IDA"));browse=QPushButton("Browse…")
+        browse.clicked.connect(lambda:self.choose());r=QHBoxLayout();r.addWidget(QLabel("Destination"));r.addWidget(self.dest,1);r.addWidget(browse);v.addLayout(r)
+        f=QFormLayout();self.filename=QLineEdit("{Title}");self.folders=QLineEdit("{Parent}");f.addRow("Filename",self.filename);f.addRow("Folder",self.folders);v.addLayout(f)
+        r=QHBoxLayout();self.preview=QPushButton("Preview paths");self.selectall=QPushButton("Select all");self.clear=QPushButton("Clear selection");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter resources…")
+        for w in (self.preview,self.selectall,self.clear):r.addWidget(w)
+        r.addWidget(self.filter,1);v.addLayout(r)
+        self.tree=QTreeWidget();self.tree.setHeaderLabels(["Resource","Type","Output path","Status"]);self.tree.setAlternatingRowColors(True);self.tree.setColumnWidth(0,310);self.tree.setColumnWidth(1,95);self.tree.setColumnWidth(2,490);v.addWidget(self.tree,1)
+        r=QHBoxLayout();self.status=QLabel("Starting browser…");self.cancel=QPushButton("Stop");self.acquire=QPushButton("Acquire selected");r.addWidget(self.status,1);r.addWidget(self.cancel);r.addWidget(self.acquire);v.addLayout(r)
+        self.setStyleSheet("QWidget{font-size:13px} QLabel#heading{font-size:23px;font-weight:600} QPushButton{padding:8px 12px} QLineEdit{padding:6px} QTreeWidget{padding:3px} QHeaderView::section{padding:7px;font-weight:600}")
+        self.worker=Worker(state,headless);self.worker.ready.connect(self.started);self.worker.done.connect(self.finished);self.worker.failed.connect(self.failed);self.worker.progress.connect(self.progress);self.worker.start()
+        self.open.clicked.connect(lambda:self.submit("open",self.url.text()))
+        self.discover.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),False))
+        self.resume.clicked.connect(lambda:self.submit("discover",self.url.text(),self.scope.text(),self.limit.value(),True))
+        self.preview.clicked.connect(lambda:self.submit("preview",self.dest.text(),self.filename.text(),self.folders.text(),self.selected()))
+        self.acquire.clicked.connect(lambda:self.submit("acquire",self.selected()))
+        self.cancel.clicked.connect(self.worker.cancel.set)
+        self.selectall.clicked.connect(lambda:self.set_checks(True));self.clear.clicked.connect(lambda:self.set_checks(False));self.filter.textChanged.connect(self.apply_filter)
+        self.controls(False)
+    def choose(self):
+        path=QFileDialog.getExistingDirectory(self,"Select output folder",self.dest.text())
+        if path:self.dest.setText(path)
+    def controls(self,enabled):
+        self.busy=not enabled
+        for w in (self.open,self.discover,self.resume,self.preview,self.acquire,self.selectall,self.clear):w.setEnabled(enabled)
+        self.cancel.setEnabled(not enabled)
+    def started(self,rows):
+        self.display(rows);self.controls(True);self.status.setText("Browser ready")
+    def submit(self,cmd,*args):
+        self.last=None;self.error=None;self.worker.cancel.clear();self.controls(False);self.status.setText("Working: "+cmd);self.worker.queue.put((cmd,args))
+    def finished(self,cmd,value):
+        self.last=(cmd,value)
+        if isinstance(value,list):self.display(value)
+        self.status.setText("Ready · "+str(len(self.rows))+" resources" if cmd!="open" else "Browser open · sign in if needed")
+        self.controls(True)
+    def failed(self,msg):
+        self.error=msg;self.status.setText(msg);self.controls(True)
+    def progress(self,msg,rows):
+        self.status.setText(msg);self.display(rows)
+    def display(self,rows):
+        self.rows=rows;self.tree.clear();items={}
+        for r in rows:
+            item=QTreeWidgetItem([r.title,r.kind,r.path,r.status]);item.setData(0,Qt.ItemDataRole.UserRole,r.id)
+            item.setToolTip(0,r.message or r.title);item.setCheckState(0,Qt.CheckState.Checked if r.selected else Qt.CheckState.Unchecked)
+            if r.status in ("unsupported","unreachable"):item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            items[r.id]=item
+            if r.parent in items:items[r.parent].addChild(item)
+            else:self.tree.addTopLevelItem(item)
+        self.tree.expandAll();self.apply_filter(self.filter.text())
+    def items(self):
+        def walk(item):
+            yield item
+            for j in range(item.childCount()):yield from walk(item.child(j))
+        for j in range(self.tree.topLevelItemCount()):yield from walk(self.tree.topLevelItem(j))
+    def selected(self):return [i.data(0,Qt.ItemDataRole.UserRole) for i in self.items() if i.checkState(0)==Qt.CheckState.Checked]
+    def set_checks(self,on):
+        for i in self.items():
+            if i.flags()&Qt.ItemFlag.ItemIsUserCheckable:i.setCheckState(0,Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+    def apply_filter(self,value):
+        for i in reversed(list(self.items())):
+            match=not value or value.casefold() in " ".join(i.text(j) for j in range(4)).casefold() or any(not i.child(j).isHidden() for j in range(i.childCount()))
+            i.setHidden(not match)
+    def closeEvent(self,event):
+        self.worker.cancel.set();self.worker.queue.put(("close",()))
+        if self.worker.wait(45000):event.accept()
+        else:self.status.setText("Waiting for browser operation to finish");event.ignore()
+def main():
+    app=QApplication(sys.argv)
+    if sys.platform=="win32":app.setFont(QFont("Segoe UI",10))
+    state=Path(os.environ.get("LOCALAPPDATA",Path.home()/".local"/"share"))/"IDA"
+    w=Window(state);w.show();return app.exec()
