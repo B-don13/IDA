@@ -1,0 +1,29 @@
+name: IDA Phase 1 SingleFile browser API qualification
+on:
+  push:
+    branches: [research/phase1-engine-qualification]
+    paths: ['.github/workflows/ida-phase1-extension-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  extension:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --disable-pip-version-check playwright==1.66.0
+          python -m playwright install chromium
+      - run: python research/phase1_extension_qualification.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extension-api-evidence
+          path: |
+            ${{ runner.temp }}/phase1-extension-evidence/report.json
+            ${{ runner.temp }}/phase1-extension-evidence/fictional-lesson.html
