@@ -179,7 +179,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     if not bridge.evaluate("typeof window.idaCapture === 'function'"):
                         raise RuntimeError("IDA SingleFile Connector is not installed in this Chrome profile")
                 except Exception:
-                    if bridge is not None:bridge.close();bridge=None
+                    bridge.close();bridge=None
                     raise
             return bridge
         try:
@@ -288,6 +288,6 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
             if page:
                 try:page.close()
                 except Exception:pass
-            bridge.close()
+            if bridge is not None:bridge.close()
         # Disconnect the Playwright client. Never shut down the owner's browser.
     return results
