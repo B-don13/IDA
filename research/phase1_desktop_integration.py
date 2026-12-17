@@ -91,6 +91,25 @@ try:
         # Invoke the actual desktop controls; only browser connection and unpacked
         # test extension ID differ from production. No test doubles.
         sentinel=ctx.pages[0];sentinel.goto("about:blank#preserve-original-tab")
+        probe=ctx.new_page()
+        probe.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=15000)
+        record("bridge_loaded",probe.evaluate("typeof window.idaCapture"))
+        assert report["bridge_loaded"]=="function"
+        tabid=probe.evaluate("url=>window.idaTabId(url)",page.url)
+        probe.evaluate("([n,id])=>{window.idaCapture(n,id);}",[tabid,sf_id])
+        for _ in range(300):
+            for p in ctx.pages:
+                if "externalCaptureRequestId" in p.url:
+                    approval=p.locator("#externalCaptureApproveButton")
+                    if approval.is_visible():approval.click(timeout=5000)
+            if probe.evaluate("window.idaReceipt!==null"):break
+            probe.wait_for_timeout(200)
+        receipt=probe.evaluate("window.idaReceipt")
+        record("preflight_capture",{"ok":bool(receipt and receipt.get("ok")),"error":receipt.get("error") if receipt else "timeout"})
+        assert receipt and receipt["ok"]
+        probe.close()
+        b.close()
+        assert proc.poll() is None
         root=tk.Tk();app=App(root)
         app.endpoint_override=ep;app.sf_id_override=sf_id
         app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"))
@@ -99,19 +118,15 @@ try:
             until=time.monotonic()+maxwait
             while app.active and time.monotonic()<until:
                 root.update()
-                for p in ctx.pages:
-                    if "externalCaptureRequestId" in p.url:
-                        try:
-                            approval=p.locator("#externalCaptureApproveButton")
-                            if approval.is_visible():approval.click(timeout=3000)
-                        except Exception:pass
                 time.sleep(.1)
             root.update()
             if app.active:raise TimeoutError(app.status.get())
         app.discover_btn.invoke();pump(120)
         record("discovery",{"status":app.status.get(),"pages":len(app.pages),"urls":[p.url for p in app.pages],"paths":[str(p) for p in app.paths]})
         expected={origin+p for p in EXPECTED}
-        record("original_tabs",{"sentinel_preserved":not sentinel.is_closed() and sentinel.url=="about:blank#preserve-original-tab","lesson_preserved":not page.is_closed() and page.url==origin+path(3)})
+        b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
+        record("original_tabs",{"sentinel_preserved":any(p.url=="about:blank#preserve-original-tab" for p in ctx.pages),"lesson_preserved":any(p.url==origin+path(3) and p.locator(".unit h3").inner_text(timeout=3000)=="Unit 3 - Actual heading" for p in ctx.pages)})
+        b.close()
         assert {p.url for p in app.pages}==expected
         assert report["original_tabs"]["sentinel_preserved"] and report["original_tabs"]["lesson_preserved"]
         app.selected={i for i,p in enumerate(app.pages) if EXPECTED[urlsplit(p.url).path] in (1,3,6)}
@@ -127,7 +142,7 @@ try:
         record("retry",{"status":app.status.get(),"rows":app.row_status,"saved":len(app.done)})
         assert len(app.done)==3
         assert len(list((ROOT/"outputs").rglob("*.html")))==3
-        offline=b.new_context(offline=True);checks=[]
+        b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0];offline=b.new_context(offline=True);checks=[]
         for saved in (ROOT/"outputs").rglob("*.html"):
             q=offline.new_page();q.goto(saved.as_uri())
             h=q.locator(".unit h3").inner_text()
@@ -136,7 +151,7 @@ try:
             q.close()
         offline.close();record("offline",checks)
         assert all(x["image"] and x["css"]=="rgb(12, 34, 56)" and x["frame"].startswith("Offline lesson") for x in checks)
-        page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
+        page=ctx.new_page();page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
         try:
             from PIL import ImageGrab
             root.update_idletasks()

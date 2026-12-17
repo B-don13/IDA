@@ -96,7 +96,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
         context=browser.contexts[0]
         bridge=context.new_page()
         try:
-            bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",timeout=20000)
+            bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
             if not bridge.evaluate("typeof window.idaCapture === 'function'"):
                 raise RuntimeError("IDA SingleFile Connector is not installed in this Chrome profile")
             for i,(p,rel) in enumerate(zip(pages,paths)):
