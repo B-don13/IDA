@@ -168,12 +168,21 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
     with sync_playwright() as pw:
         browser=pw.chromium.connect_over_cdp(endpoint,timeout=30000)
         context=browser.contexts[0]
-        bridge=context.new_page(background=True)
+        bridge=None
         page=None
+        def ensure_bridge():
+            nonlocal bridge
+            if bridge is None:
+                bridge=context.new_page(background=True)
+                try:
+                    bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
+                    if not bridge.evaluate("typeof window.idaCapture === 'function'"):
+                        raise RuntimeError("IDA SingleFile Connector is not installed in this Chrome profile")
+                except Exception:
+                    if bridge is not None:bridge.close();bridge=None
+                    raise
+            return bridge
         try:
-            bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
-            if not bridge.evaluate("typeof window.idaCapture === 'function'"):
-                raise RuntimeError("IDA SingleFile Connector is not installed in this Chrome profile")
             for i,(p,rel) in enumerate(zip(pages,paths)):
                 if stopped():break
                 dest=folder.joinpath(*rel.parts)
@@ -224,6 +233,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
                         results[i]=(True,str(dest));progress(i,"Saved original file")
                         continue
+                    ensure_bridge()  # The SingleFile extension is needed only for HTML.
                     progress(i,"Opening page")
                     # Playwright opens the already discovered address in the authenticated browser.
                     if page is None or page.is_closed():
