@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from phase1.app import App
 from phase1.controller import BRIDGE_ID
+from phase1.session import NAME as SESSION_NAME
 # Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=8
@@ -219,6 +220,7 @@ try:
         app.select(True)
         app.acquire_btn.invoke();pump(140)
         record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
+        assert (ROOT/"outputs"/SESSION_NAME).exists()
         retrieved=list((ROOT/"outputs").rglob("*.pdf"))
         assert len(retrieved)==1 and retrieved[0].read_bytes()==PDF_BYTES.encode("utf-8")
         record("original_file",{"path":str(retrieved[0].relative_to(ROOT)),"bytes":len(retrieved[0].read_bytes()),"exact":True})
@@ -261,6 +263,12 @@ try:
         # Reopen the real controller and repeat discovery, then verify that the
         # prior output receipt skips a file without calling SingleFile again.
         first=next((ROOT/"outputs").rglob("*.html"))
+        # Real restart restores resource inventory without Scrapy or Chrome.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.load_session(str(ROOT/"outputs"/SESSION_NAME))
+        assert len(app.pages)==TOTAL and len(app.done)==TOTAL and len(app.paths)==TOTAL
+        assert "No website recrawl" in app.status.get()
+        record("resume_without_recrawl",{"rows":len(app.pages),"verified_files":len(app.done)})
         before=first.stat().st_mtime_ns,first.read_bytes()
         # Destroy the old desktop cleanly, keeping the actual browser process.
         # Do not leave another Playwright debugging client attached during restart.

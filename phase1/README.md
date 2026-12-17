@@ -21,3 +21,6 @@ The tested route remains rendered anchor navigation; WGU grouping includes numbe
 
 ## Optional compound naming
 The interface supports File name template and Folder template fields, e.g. `{Title} - {Heading}` and `{Course}/{Section}`. Available fields button lists supported variables. A missing published/modified date remains empty rather than invented. Output previews use the same naming planner as acquisition; all choices lock once files are saved. Visual webpage selector editing and stored presets remain future requirements.
+
+## Resume after interruption or restart
+Each completed discovery/acquisition saves a lightweight `IDA-discovery-state.json` beside the output. Click **Resume inventory…** and select that file to restore the selected resource inventory and output paths without recrawling. IDA verifies each saved file against its receipt rather than trusting a previous 'Saved' label. If a file is missing or modified it is shown as pending; existing untracked files are never overwritten. The session file is local and can contain source URLs necessary for retries, so keep it with your personal output. Ordinary HTML/PDF files do not require IDA to view them.

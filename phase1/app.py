@@ -6,6 +6,7 @@ from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
+from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
 from .metadata import plan_paths
 
 class App:
@@ -57,6 +58,7 @@ class App:
         self.group_box.pack(side="left",padx=5)
         ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
         self.retry_discover_btn=ttk.Button(actions,text="Retry discovery failures",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
+        ttk.Button(actions,text="Resume inventory…",command=self.load_session).pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
         ttk.Button(actions,text="Discovery / errors",command=self.show_issues).pack(side="right",padx=4)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
@@ -110,6 +112,42 @@ class App:
                 data=re.sub(r"(https?://[^\s\"<>?]+)\?[^\s\"<>]+",r"\1?[redacted]",data)
                 Path(p).write_text(data,encoding="utf-8")
             except OSError as e:messagebox.showerror("Report",str(e))
+    def save_session(self):
+        if not self.pages or not self.inventory_key:return
+        folder=self.destination.get().strip()
+        if not folder:return
+        data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
+              "scope_resolved":self.inventory_key[1],"name_mode":self.name_mode.get(),
+              "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
+              "folder_template":self.folder_template.get(),"issues":self.discovery_issues,
+              "rows":[{"page":asdict(p),"path":str(self.paths[i]),
+                       "selected":i in self.selected} for i,p in enumerate(self.pages)]}
+        try:store_session(folder,data)
+        except OSError as exc:self.operation_errors.append("Could not save discovery inventory: "+str(exc))
+    def load_session(self,from_path=None):
+        if self.active:return
+        path=from_path or filedialog.askopenfilename(title="Resume IDA discovery inventory",initialdir=self.destination.get(),filetypes=[("IDA discovery state",SESSION_NAME),("JSON","*.json")])
+        if not path:return
+        try:data,rows=restore_session(path)
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            messagebox.showerror("Resume inventory",str(exc));return
+        self.pages=[p for p,rel,sel,done in rows]
+        self.url.set(data["address"]);self.scope.set(data.get("scope_value",""))
+        self.destination.set(str(Path(path).parent))
+        self.name_mode.set(data.get("name_mode","Heading"))
+        self.section_folders.set(data.get("section_folders",True))
+        self.name_template.set(data.get("file_template",""))
+        self.folder_template.set(data.get("folder_template",""))
+        self.inventory_key=(self.url.get().strip(),data["scope_resolved"])
+        self.locked_paths={p.url:rel for p,rel,sel,done in rows}
+        self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
+        self.done={i for i,(p,rel,sel,done) in enumerate(rows) if done}
+        self.row_status={i:("Already saved (receipt verified)" if i in self.done else "Ready") for i in range(len(rows))}
+        self.discovery_issues=data.get("issues",[])
+        self.diagnostics=[{"event":"inventory_resumed","rows":len(rows),"verified_saved":len(self.done)}]
+        self.operation_errors=[]
+        self.status.set(f"Inventory resumed: {len(self.pages)} resources, {len(self.done)} existing files verified. No website recrawl.")
+        self.refresh()
     def choose_dir(self):
         p=filedialog.askdirectory(initialdir=self.destination.get())
         if p:self.destination.set(p)
@@ -225,7 +263,7 @@ class App:
             except (ValueError,TypeError):return True
         self.discovery_issues=list(dict.fromkeys([s for s in self.discovery_issues if unresolved(s)]+new_issues))
         self.status.set(f"Recovery complete: {len(self.pages)} pages; {len(self.discovery_issues)} unresolved; {len(self.done)} previously saved.")
-        self.refresh()
+        self.refresh();self.save_session()
     def start_capture(self,retry=False):
         if self.active or self.inventory_key!=self.input_key():return
         try:ep=self.endpoint_override or browser_endpoint()
@@ -251,7 +289,7 @@ class App:
                 elif kind=="discovered":
                     self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
                     self.status.set(f"{len(self.pages)} pages found"+(f"; {len(e[2])} unresolved issues" if e[2] else "")+(". Stopped." if self.stop_event.is_set() else ". Review and select pages."))
-                    self.refresh()
+                    self.refresh();self.save_session()
                 elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
                 elif kind=="captured":
@@ -259,6 +297,7 @@ class App:
                         if ok:self.done.add(e[1][i])
                     failures=sum(v.startswith("Failed") for v in self.row_status.values())
                     self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
+                    self.save_session()
                 elif kind=="diagnostic":self.diagnostics.append(e[1])
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()

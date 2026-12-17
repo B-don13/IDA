@@ -5,6 +5,7 @@ The real Windows SingleFile/Playwright/Scrapy integration is a separate test.
 from phase1.metadata import Page, extract, plan_paths,render_template
 from phase1.identity import logical_url
 from phase1.controller import inside
+from phase1.session import store,restore,NAME as SESSION_NAME
 
 base="https://apps.cgp-oex.wgu.edu/learning/course/course-v1:WGUx+OEX0467+v02/"
 lesson=base+"block-v1:WGUx+OEX0467+v02+type@sequential+block@a/block-v1:WGUx+OEX0467+v02+type@vertical+block@b"
@@ -45,3 +46,13 @@ try:
     raise AssertionError("Missing-field name should fail")
 except ValueError:pass
 print("IDA_TEMPLATE_PASS title+heading, hierarchical course/section folder, missing publication date and unknown field")
+
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from dataclasses import asdict
+with TemporaryDirectory() as d:
+    path=store(d,{"address":lesson,"scope_value":"","scope_resolved":base,
+        "rows":[{"page":asdict(intro),"path":"Course Introduction/lesson.html","selected":True}]})
+    data,rows=restore(path)
+    assert len(rows)==1 and not rows[0][3]  # A stale label never proves bytes exist.
+print("IDA_SESSION_PASS read/write and verified-output-only resume")
