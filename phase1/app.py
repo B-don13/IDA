@@ -83,6 +83,7 @@ class App:
         self.group=tk.StringVar()
         self.group_box=ttk.Combobox(options,textvariable=self.group,width=39,height=25,state="readonly")
         self.group_box.pack(side="left",padx=5,fill="x",expand=True)
+        self.group_box.bind("<<ComboboxSelected>>",lambda e:self.refresh())
         self.group_btn=ttk.Button(options,text="Select only group",command=self.select_group)
         self.group_btn.pack(side="left")
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
@@ -331,11 +332,34 @@ class App:
         if p:self.destination.set(p)
     def select(self,yes):
         if self.active:return
-        self.selected=set(range(len(self.pages))) if yes else set();self.refresh()
+        # Select only the displayed filtered rows, never invisible resources.
+        self.selected=set(self.visible_rows) if yes else set()
+        self.refresh()
+        self.status.set(f"Selected {len(self.selected)} of {len(self.pages)} discovered resources.")
     def select_group(self):
         if self.active:return
         folder=self.group.get()
-        self.selected.update(i for i,p in enumerate(self.paths) if str(p.parent)==folder)
+        if not folder:return
+        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder}
+        self.search_text.set("")
+        self.type_filter.set("All types")
+        self.selected_only.set(False)
+        self.group_only.set(True)
+        self.refresh()
+        self.tree.yview_moveto(0)
+        self.status.set(f"Selected only {len(self.selected)} resources in: {folder}")
+    def clear_filters(self):
+        self.search_text.set("")
+        self.type_filter.set("All types")
+        self.selected_only.set(False)
+        self.group_only.set(False)
+        self.refresh()
+    def sort_by(self,col):
+        if self.sort_field==col:
+            self.sort_descending=not self.sort_descending
+        else:
+            self.sort_field=col
+            self.sort_descending=False
         self.refresh()
     def show_issues(self):
         failed,deferred=issue_counts(self.discovery_issues)
@@ -369,9 +393,25 @@ class App:
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
             self.group_box.configure(values=groups)
             if self.group.get() not in groups:self.group.set(groups[0] if groups else "")
+        old_scroll=self.tree.yview()[0] if self.tree.get_children() else 0.0
+        self.visible_rows=visible_indexes(
+            self.pages,self.paths,self.selected,type_filter=self.type_filter.get(),
+            search=self.search_text.get(),selected_only=self.selected_only.get(),
+            group=self.group.get() if self.group_only.get() else None,
+            sort_field=self.sort_field,descending=self.sort_descending,statuses=self.row_status)
+        self.selection_summary.set(
+            f"Showing {len(self.visible_rows)} / {len(self.pages)}  |  "
+            f"Selected {len(self.selected)}  |  Saved {len(self.done)}")
+        for col,label,width in self.columns:
+            suffix=(" ↓" if self.sort_descending else " ↑") if col==self.sort_field else ""
+            self.tree.heading(col,text=label+suffix)
         self.tree.delete(*self.tree.get_children())
-        for i,(p,path) in enumerate(zip(self.pages,self.paths)):
-            self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",("[File] " if p.kind=="file" else "[Media] " if p.kind=="media" else "")+(p.heading or p.title),str(path),self.row_status.get(i,"Ready")))
+        for i in self.visible_rows:
+            p=self.pages[i];path=self.paths[i]
+            self.tree.insert("","end",iid=str(i),values=(
+                "Yes" if i in self.selected else "No",resource_type(p),
+                p.heading or p.title,str(path),self.row_status.get(i,"Ready")))
+        if self.visible_rows:self.tree.yview_moveto(old_scroll)
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
         fresh=self.inventory_key==self.input_key()
         self.acquire_btn.state(["!disabled"] if fresh and not self.active and not naming_error and self.selected-self.done else ["disabled"])
@@ -478,7 +518,7 @@ class App:
                 e=self.events.get_nowait();kind=e[0]
                 if kind=="status":self.status.set(e[1])
                 elif kind=="discovered":
-                    self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
+                    self.pages=e[1];self.selected=set();self.discovery_issues=e[2]
                     failed,deferred=issue_counts(e[2])
                     detail=(f"; {failed} failures" if failed else "")+(f"; {deferred} deferred" if deferred else "")
                     self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
