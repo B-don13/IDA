@@ -10,6 +10,7 @@ from phase1.controller import BRIDGE_ID
 N=8
 fail_six=False
 transient_fault=False
+block_course_test=False
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -22,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in headers: self.send_header(k,v)
         self.end_headers(); self.wfile.write(body.encode())
     def do_GET(self):
-        global transient_fault
+        global transient_fault,block_course_test
         p=urlsplit(self.path).path
         if p=="/signin":
             return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
@@ -44,6 +45,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200,f'<title>Course navigation</title><h1>Loading section</h1><script>setTimeout(()=>location.replace({json.dumps(target+"#unit-content")}),1600)</script>')
         if p not in EXPECTED: return self.send(404,"<h1>Missing</h1>")
         i=EXPECTED[p]; sec=(i-1)//2+1
+        if i==8 and block_course_test:return self.send(302,'',headers=[('Location','/signin')])
         prev_url=(section_path(sec-1)+"/last" if i%2 else path(i-1)) if i>1 else ""
         next_url=(section_path(sec+1)+"/first" if not i%2 else path(i+1)) if i<N else ""
         prev=f'<a class="previous-button" href="{prev_url}">Previous</a>' if prev_url else '<button class="previous-button" disabled>Previous</button>'
@@ -154,13 +156,23 @@ try:
         assert not any("did not stop cooperatively" in s for s in app.discovery_issues)
         assert any(e["event"]=="worker_stop_received" for e in app.diagnostics)
         transient_fault=True
+        block_course_test=True
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
         assert any(e["event"]=="native_retry" for e in app.diagnostics)
         assert any(e["event"]=="recovered_issue" for e in app.diagnostics)
         record("native_retry_recovered",True)
+        assert len(app.pages)==N-1 and len(app.failure_seeds())>=1
+        unchanged=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
+        record("discovery_before_recovery",{"pages":len(app.pages),"unresolved":app.failure_seeds()})
+        block_course_test=False
+        assert app.retry_discover_btn.instate(["!disabled"])
+        app.retry_discover_btn.invoke();pump(120)
         expected={origin+p for p in EXPECTED}
         assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
+        assert all((url,path) in [(p.url,str(rel)) for p,rel in zip(app.pages,app.paths)] for url,path in unchanged)
+        assert any(e["event"]=="accepted_request" and e["requested_url"]==origin+path(8) for e in app.diagnostics)
+        record("targeted_discovery_recovery",{"count":len(app.pages),"retained":len(unchanged),"issues":len(app.discovery_issues)})
         first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
         record("first_full_discovery",first_inventory)
         app.scope.set(origin+section_path(2)+"/")
@@ -198,6 +210,15 @@ try:
         record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
         assert len(app.done)==N
         assert len(list((ROOT/"outputs").rglob("*.html")))==N
+        # Actual Scrapy retry after files have been saved must not mutate old
+        # rows/paths or overwrite existing acquisition receipts.
+        app.discovery_issues=[json.dumps({"url":origin+path(8),"error":"synthetic transient issue"})]
+        app.refresh()
+        before=[(p.url,str(rel),i in app.done) for i,(p,rel) in enumerate(zip(app.pages,app.paths))]
+        app.retry_discover_btn.invoke();pump(120)
+        assert len(app.done)==N and not app.discovery_issues
+        assert before==[(p.url,str(rel),i in app.done) for i,(p,rel) in enumerate(zip(app.pages,app.paths))]
+        record("recovery_preserves_saved",True)
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0];offline=b.new_context(offline=True);checks=[]
         for saved in (ROOT/"outputs").rglob("*.html"):
             q=offline.new_page();q.goto(saved.as_uri())
@@ -242,7 +263,7 @@ try:
         assert any(e["event"]=="existing_file_verified" for e in app.diagnostics)
         assert not any(e["event"]=="singlefile_returned" for e in app.diagnostics)
         record("restart_receipt",{"status":app.status.get(),"unchanged":True,"singlefile_not_called":True})
-        record("result","PASS delayed SPA shell, scope rediscovery, cooperative stop, actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture/restart receipt")
+        record("result","PASS 8-page mixed section metadata, targeted Scrapy discovery retry, cumulative preserved receipt, repeat full discovery, native SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
 finally:
