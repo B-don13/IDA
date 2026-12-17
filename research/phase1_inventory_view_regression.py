@@ -45,7 +45,7 @@ assert len(big)==1700
 chosen={1,17,1650}
 result=visible_indexes(big,big_paths,chosen,type_filter="Video",
                        selected_only=True,sort_field="heading",descending=True)
-assert result==[1,17] or set(result)=={1,17}
+assert set(result)=={1,17,1650}
 assert chosen=={1,17,1650}
 assert len(visible_indexes(big,big_paths,chosen))==1700
 print("IDA_INVENTORY_VIEW_PASS type classification, subtype guard, 1700 stable indexes, search, sort, selection and group filtering")
