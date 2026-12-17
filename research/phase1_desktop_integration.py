@@ -29,6 +29,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
+        if p=="/public/index":
+            return self.send(200,'<html><title>Public Resource Index</title><h1>Public Resource Index</h1><a href="/public/part2">Public second page</a><a href="/public/facts.pdf">Public facts PDF</a></html>')
+        if p=="/public/part2":
+            return self.send(200,'<html><title>Part Two</title><h1>Another public document</h1><p>Independent generic site content.</p></html>')
+        if p=="/public/facts.pdf":return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/signin":
             return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
         if p=="/unrelated":
@@ -285,6 +290,23 @@ try:
         assert any(e["event"]=="existing_file_verified" for e in app.diagnostics)
         assert not any(e["event"]=="singlefile_returned" for e in app.diagnostics)
         record("restart_receipt",{"status":app.status.get(),"unchanged":True,"singlefile_not_called":True})
+        # Separate public website structure, generic H1/title metadata and an
+        # original PDF without sign-in; same actual Scrapy/Playwright/SingleFile.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/public/index");app.scope.set(origin+"/public/")
+        app.destination.set(str(ROOT/"public_outputs"));root.update()
+        app.discover_btn.invoke();pump(120)
+        assert len(app.pages)==3 and {p.kind for p in app.pages}=={"html","file"}
+        assert not app.discovery_issues
+        app.acquire_btn.invoke();pump(120)
+        assert len(app.done)==3
+        assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
+        pdf=list((ROOT/"public_outputs").rglob("*.pdf"))
+        assert len(pdf)==1 and pdf[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        for saved in (ROOT/"public_outputs").rglob("*.html"):
+            assert "<html" in saved.read_text(encoding="utf-8").lower()
+        record("public_website",{"discovered":3,"html":2,"files":1,"verified":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

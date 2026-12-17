@@ -25,3 +25,5 @@ Final application = working portable Windows install + actual verified requireme
 ## 0.5.0-alpha.1 development (qualification pending)
 
 Added direct linked/embedded recognizable original-resource candidates (preserving originating page) and bounded same-browser Playwright request to save original bytes, plus optional filename/folder metadata templates. Neither broad network-only/extensionless discovery, media stream processing, visual selector, presets, nor final standalone Windows installer is implemented yet. Windows integrated native PDF + eight HTML/SingleFile regression and templates must pass before candidate qualification. All work remains on research branch, not production.
+
+Synthetic qualification extended to a distinct public generic HTML hierarchy plus original PDF, using actual Scrapy/Playwright/SingleFile with no authentication; must pass Windows integration. Does not substitute for tests against independently hosted public sites.
