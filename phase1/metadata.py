@@ -32,6 +32,7 @@ class Page:
     observed_method: str = ""
     download_name: str = ""
     site: str = ""
+    extension_hint: str = ""
 
 def normalize_space(value):
     """Preserve semantic text while ignoring insignificant browser whitespace.
@@ -137,7 +138,7 @@ def output_extension(page):
         ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
         if re.fullmatch(r"\.[a-z0-9]{1,10}",ext):return ext
         from .observed import MIME_SUFFIX
-        return MIME_SUFFIX.get(page.mime_type.lower(),".bin")
+        return MIME_SUFFIX.get(page.mime_type.lower()) or page.extension_hint or ".bin"
     return ".html"
 
 def relative_path(page, *, section_folders=True, use_heading=True, last_section="", filename_template="",folder_template=""):
