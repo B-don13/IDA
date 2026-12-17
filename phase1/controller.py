@@ -39,7 +39,8 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     if seeds is not None:
         if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
-    args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
+    worker=[sys.executable,"--scrapy-worker"] if getattr(sys,"frozen",False) else [sys.executable,"-m","phase1.scrapy_discovery"]
+    args=[*worker,start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
     pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set();started=time.monotonic()
     with tempfile.TemporaryDirectory(prefix="ida-discovery-") as workdir:
         if seeds is not None:
