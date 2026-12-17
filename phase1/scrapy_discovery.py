@@ -4,7 +4,7 @@ Scrapy owns all frontier scheduling, recursion, duplicate detection, scope,
 depth and page limits. Playwright supplies rendered HTML from the already
 authorized browser, one temporary tab per request. No custom crawler.
 """
-import argparse, json, os, re, sys
+import argparse, asyncio, json, os, re, sys
 from urllib.parse import urlsplit
 from scrapy import signals
 from scrapy.crawler import CrawlerProcess
@@ -24,21 +24,29 @@ class ExistingBrowserMiddleware:
     def process_request(self,request,spider):
         return deferToThread(self.render,request)
     def render(self,request):
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as pw:
-            b=pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
+        # Twisted uses SelectorEventLoop on Windows. Playwright requires
+        # subprocess support; give it its own Proactor loop in this worker.
+        loop=asyncio.ProactorEventLoop() if os.name=="nt" else asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(self.render_async(request))
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+    async def render_async(self,request):
+        from playwright.async_api import async_playwright
+        async with async_playwright() as pw:
+            b=await pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
             context=b.contexts[0]
-            page=context.new_page()
+            page=await context.new_page()
             try:
-                response=page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
-                page.wait_for_timeout(500)
+                response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
+                await page.wait_for_timeout(500)
                 if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
                     raise IgnoreRequest("Redirected outside requested scope: "+page.url)
                 if response is None:raise IgnoreRequest("No response")
-                # Return rendered DOM to Scrapy's native CrawlSpider and LinkExtractor.
-                return HtmlResponse(url=page.url,status=response.status,body=page.content().encode("utf-8"),encoding="utf-8",request=request)
+                return HtmlResponse(url=page.url,status=response.status,body=(await page.content()).encode("utf-8"),encoding="utf-8",request=request)
             finally:
-                page.close()
+                await page.close()
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
