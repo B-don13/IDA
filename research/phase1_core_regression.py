@@ -2,7 +2,7 @@
 
 The real Windows SingleFile/Playwright/Scrapy integration is a separate test.
 """
-from phase1.metadata import Page, extract, plan_paths
+from phase1.metadata import Page, extract, plan_paths,render_template
 from phase1.identity import logical_url
 from phase1.controller import inside
 
@@ -35,3 +35,13 @@ assert not generic.wgu and generic.heading=="Some other website"
 assert logical_url("https://example.org/#route/one")=="https://example.org/#route/one"
 assert inside(lesson,base) and not inside("https://other.test",base)
 print("IDA_CORE_PASS four WGU grouping classes incl unnumbered, canonical aliases, generic fallback, naming collisions and scope")
+
+custom=plan_paths([intro,practice],filename_template="{Title} - {Heading}",folder_template="{Course}/{Section}")
+assert len(custom[0].parts)==3 and custom[0].parts[0]=="Fictional Course"
+assert "Same" in custom[0].name
+assert render_template(intro,"{PublishedDate}") == ""
+try:
+    render_template(intro,"{NotAField}")
+    raise AssertionError("Missing-field name should fail")
+except ValueError:pass
+print("IDA_TEMPLATE_PASS title+heading, hierarchical course/section folder, missing publication date and unknown field")

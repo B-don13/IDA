@@ -18,3 +18,6 @@ Extract to a persistent folder. Chrome 144+ must be signed in normally. Install 
 
 ## Limitations
 The tested route remains rendered anchor navigation; WGU grouping includes numbered and unnumbered course titles and the known lesson frame structure. Other navigation models or unusually delayed sites may need adaptation. The actual default Chrome consent mechanism and WGU 30/30 acquisition are owner acceptance gates; separate operations may still ask for native Chrome approval. Ordinary recognized linked/embedded direct files up to 64MB are retrieved using Playwright's shared authenticated request context; streaming, network-only/extensionless resources and embedded media qualification remain pending. This is a Python-launched development candidate, not a self-contained installer. The packaged evidence is from fictional Windows tests only; no private textbook content is included.
+
+## Optional compound naming
+The interface supports File name template and Folder template fields, e.g. `{Title} - {Heading}` and `{Course}/{Section}`. Available fields button lists supported variables. A missing published/modified date remains empty rather than invented. Output previews use the same naming planner as acquisition; all choices lock once files are saved. Visual webpage selector editing and stored presets remain future requirements.

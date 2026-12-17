@@ -16,6 +16,7 @@ class App:
         self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
+        self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
         style=ttk.Style(root)
         try:style.theme_use("clam")
@@ -38,11 +39,16 @@ class App:
         ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
         self.dest_entry=ttk.Entry(form,textvariable=self.destination);self.dest_entry.grid(row=2,column=1,sticky="ew",padx=8)
         self.browse_btn=ttk.Button(form,text="Browse…",command=self.choose_dir);self.browse_btn.grid(row=2,column=2,sticky="ew")
+        ttk.Label(form,text="File name template (optional)").grid(row=3,column=0,sticky="w",pady=4)
+        self.filename_entry=ttk.Entry(form,textvariable=self.name_template);self.filename_entry.grid(row=3,column=1,sticky="ew",padx=8)
+        ttk.Label(form,text="Folder template (optional)").grid(row=4,column=0,sticky="w",pady=4)
+        self.folder_entry=ttk.Entry(form,textvariable=self.folder_template);self.folder_entry.grid(row=4,column=1,sticky="ew",padx=8)
+        ttk.Button(form,text="Available fields",command=self.show_template_help).grid(row=3,column=2,rowspan=2,sticky="ew")
         options=ttk.Frame(body);options.pack(fill="x",pady=12)
         ttk.Label(options,text="File name:").pack(side="left")
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
         self.section_check=ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh);self.section_check.pack(side="left",padx=8)
-        self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn]
+        self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn,self.filename_entry,self.folder_entry]
         actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
         ttk.Button(actions,text="Select all",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
@@ -69,8 +75,11 @@ class App:
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.request_stop);self.stop_btn.pack(side="right",padx=6)
         ttk.Label(footer,textvariable=self.status,wraplength=390).pack(side="left",fill="x",expand=True)
         self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
+        self.name_template.trace_add("write",lambda *a:self.refresh());self.folder_template.trace_add("write",lambda *a:self.refresh())
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.root.after(100,self.poll);self.refresh()
+    def show_template_help(self):
+        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
     def close_window(self):
         if self.active:
             self.request_stop()
@@ -92,7 +101,7 @@ class App:
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
-        return {"version":__version__,"address":self.url.get(),"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"address":self.url.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -131,7 +140,10 @@ class App:
             index=int(i)
             messagebox.showinfo("Page details",self.pages[index].url+"\n\nOutput: "+str(self.paths[index])+"\n\n"+self.row_status.get(index,"Ready"))
     def refresh(self):
-        planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        try:
+            planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+        except ValueError as exc:
+            self.status.set(str(exc));planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
         if hasattr(self,"group_box"):
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
@@ -194,7 +206,7 @@ class App:
         merged={p.url:p for p in self.pages}
         merged.update({p.url:p for p in new_pages if p.url not in merged})
         self.pages=sort_pages(merged.values())
-        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get())
         used={str(x[1]).casefold() for x in old.values()};new_fixed={url:v[1] for url,v in old.items()}
         for p,candidate in zip(self.pages,paths):
             if p.url in new_fixed:continue
@@ -220,6 +232,9 @@ class App:
         except Exception as e:self.status.set(str(e));return
         ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
         if not ids:return
+        try:
+            plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+        except ValueError as exc:self.status.set(str(exc));return
         folder=self.destination.get().strip()
         if not folder:self.status.set("Choose a destination folder.");return
         pages=[self.pages[i] for i in ids];paths=[self.paths[i] for i in ids]

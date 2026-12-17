@@ -4,6 +4,7 @@ No link traversal, browser control, or capture implementation.
 """
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from datetime import date
 import re
 from urllib.parse import urljoin, urlsplit
 from lxml import html
@@ -19,6 +20,12 @@ class Page:
     wgu: bool
     kind: str = "html"
     source_page: str = ""
+    h1: str = ""
+    h2: str = ""
+    h3: str = ""
+    published: str = ""
+    modified: str = ""
+    link_text: str = ""
 
 def extract(content, url):
     doc = html.fromstring(content)
@@ -28,11 +35,19 @@ def extract(content, url):
     wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and part[1] and part[2])
     canon = doc.xpath('string(//link[@rel="canonical"]/@href)').strip()
     canonical = logical_url(urljoin(url, canon) if canon else url)
+    h1=doc.xpath("string(//h1)").strip()
+    h2=doc.xpath("string(//h2)").strip()
+    h3=doc.xpath("string(//h3)").strip()
+    published=(doc.xpath('string(//meta[@property="article:published_time"]/@content)') or
+               doc.xpath('string(//meta[@name="date"]/@content)') or
+               doc.xpath('string(//time[@datetime]/@datetime)')).strip()
+    modified=doc.xpath('string(//meta[@property="article:modified_time"]/@content)').strip()
+    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified)
     if wgu:
-        return Page(canonical,title,heading,part[1],part[2],True)
-    heading = doc.xpath("string(//h1)").strip() or heading or title
+        return Page(canonical,title,heading,part[1],part[2],True,**fields)
+    heading = h1 or heading or title
     section = doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " section ")])').strip()
-    return Page(canonical,title,heading,section,"",False)
+    return Page(canonical,title,heading,section,"",False,**fields)
 
 def clean(s):
     chars={":":"：","/":"／","\\":"＼"}
@@ -44,30 +59,50 @@ def last_numbered_section(pages):
     sections=[(int(m[1]),p.section) for p in pages if p.wgu and (m:=re.match(r"^Section\s+(\d+)\s*:",p.section,re.I))]
     return max(sections,default=(0,""))[1]
 
-def relative_path(page, *, section_folders=True, use_heading=True, last_section=""):
+def render_template(page,template):
+    """Simple independent {Field} substitutions. Unknown fields are rejected."""
+    known={"Title":page.title,"Heading":page.heading,"Section":page.section,
+           "Course":page.course,"H1":page.h1,"H2":page.h2,"H3":page.h3,
+           "PublishedDate":page.published,"ModifiedDate":page.modified,
+           "AcquisitionDate":date.today().isoformat(),
+           "LinkText":page.link_text,"ResourceType":page.kind,
+           "SourcePage":page.source_page}
+    def field(m):
+        key=m[1]
+        if key not in known:raise ValueError("Unknown metadata field: "+key)
+        return known[key] or ""
+    return re.sub(r"\{([A-Za-z][A-Za-z0-9]*)\}",field,template)
+
+def output_extension(page):
+    if page.kind=="file":
+        ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
+        return ext if re.fullmatch(r"\.[a-z0-9]{1,10}",ext) else ".bin"
+    return ".html"
+
+def relative_path(page, *, section_folders=True, use_heading=True, last_section="", filename_template="",folder_template=""):
     section=page.section
     if page.wgu and section=="Exam Readiness" and last_section:
         section=last_section
     section_label=section
-    name=page.heading if use_heading else page.title
+    name=render_template(page,filename_template) if filename_template else (page.heading if use_heading else page.title)
     name=name or page.title or page.heading or urlsplit(page.url).path.rsplit("/",1)[-1]
     if page.wgu and (m:=re.match(r"^(Section\s+\d+)\s*:\s*(.+)$",section,re.I)):
         section_label=m[1]+" - "+m[2]
         name=m[1]+"： "+name
-    if page.kind=="file":
-        ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
-        if not re.fullmatch(r"\.[a-z0-9]{1,10}",ext):ext=".bin"
-        if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
-        file=clean(name)+ext
-    else:file=clean(name)+".html"
+    ext=output_extension(page)
+    if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
+    file=clean(name)+ext
+    if folder_template:
+        folders=[clean(render_template(page,part)) for part in folder_template.split("/") if part.strip()]
+        return PurePosixPath(*folders,file) if folders else PurePosixPath(file)
     return PurePosixPath(clean(section_label or "Uncategorized"),file) if section_folders else PurePosixPath(file)
 
-def plan_paths(pages, *, section_folders=True, use_heading=True):
+def plan_paths(pages, *, section_folders=True, use_heading=True,filename_template="",folder_template=""):
     last=last_numbered_section(pages)
     used=set()
     result=[]
     for p in pages:
-        path=relative_path(p,section_folders=section_folders,use_heading=use_heading,last_section=last)
+        path=relative_path(p,section_folders=section_folders,use_heading=use_heading,last_section=last,filename_template=filename_template,folder_template=folder_template)
         base=path
         n=2
         while path.as_posix().casefold() in used:

@@ -180,6 +180,12 @@ try:
         record("targeted_discovery_recovery",{"count":len(app.pages),"retained":len(unchanged),"issues":len(app.discovery_issues)})
         first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
         record("first_full_discovery",first_inventory)
+        app.name_template.set("{Title} - {Heading}")
+        app.folder_template.set("{Course}/{Section}")
+        assert len(app.paths)==TOTAL and all("Fictional Course" in str(path) for path in app.paths)
+        record("compound_template_preview",str(app.paths[0]))
+        app.name_template.set("");app.folder_template.set("");root.update()
+        assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
         app.scope.set(origin+section_path(2)+"/")
         root.update()
         assert app.acquire_btn.instate(["disabled"])
