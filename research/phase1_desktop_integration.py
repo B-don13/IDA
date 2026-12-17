@@ -131,6 +131,9 @@ try:
         app.discover_btn.invoke();root.after(1400,app.request_stop);pump(120)
         record("stop_discovery",{"status":app.status.get(),"issues":app.discovery_issues})
         assert "Stopped" in app.status.get()
+        assert len(app.pages)<N, "Stop did not stop traversal"
+        assert not any("did not stop cooperatively" in s for s in app.discovery_issues)
+        assert any(e["event"]=="worker_stop_received" for e in app.diagnostics)
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
         app.scope.set(origin+"/learning/course/fictional/section-2/")
@@ -176,6 +179,8 @@ try:
         offline.close();record("offline",checks)
         assert all(x["image"] and x["css"]=="rgb(12, 34, 56)" and x["frame"].startswith("Offline lesson") for x in checks)
         page=ctx.new_page();page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
+        page.close();b.close()
+        assert proc.poll() is None
         try:
             from PIL import ImageGrab
             root.update_idletasks()
@@ -190,10 +195,13 @@ try:
         # prior output receipt skips a file without calling SingleFile again.
         first=next((ROOT/"outputs").rglob("*.html"))
         before=first.stat().st_mtime_ns,first.read_bytes()
+        # Destroy the old desktop cleanly, keeping the actual browser process.
+        # Do not leave another Playwright debugging client attached during restart.
         root.destroy();root=tk.Tk();app=App(root)
         app.endpoint_override=ep;app.sf_id_override=sf_id
         app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"));root.update()
         app.discover_btn.invoke();pump(180)
+        assert {p.url for p in app.pages}==expected
         rel=first.relative_to(ROOT/"outputs").as_posix()
         app.selected={i for i,p in enumerate(app.paths) if p.as_posix()==rel}
         assert len(app.selected)==1

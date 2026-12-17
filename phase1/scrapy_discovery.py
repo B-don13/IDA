@@ -11,7 +11,7 @@ from scrapy.crawler import CrawlerProcess
 from scrapy.http import HtmlResponse
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
-from scrapy.exceptions import IgnoreRequest
+from scrapy.exceptions import IgnoreRequest, CloseSpider
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
 
@@ -26,6 +26,7 @@ class ExistingBrowserMiddleware:
         self.scope=scope.rstrip("/")
         self.loop=None; self.thread=None; self.pw=None; self.browser=None
     def process_request(self,request,spider):
+        if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
         return deferToThread(self.render,request)
     def render(self,request):
         # One Playwright connection per discovery, on its own subprocess-capable loop.
@@ -67,14 +68,16 @@ class ExistingBrowserMiddleware:
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
-    def __init__(self,start,scope,*args,**kwargs):
+    def __init__(self,start,scope,stop_requested=None,*args,**kwargs):
         self.start_urls=[start]
+        self.stop_requested=stop_requested or threading.Event()
         s=scope.rstrip("/")
         self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",)),callback="page_record",follow=True,errback="page_error"),)
         super().__init__(*args,**kwargs)
     def parse_start_url(self,response,**kwargs):
         return self.page_record(response)
     def page_record(self,response):
+        if self.stop_requested.is_set():raise CloseSpider("ida_stopped")
         yield {"url":response.url,"status":response.status,"html":response.text}
     def page_error(self,failure):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
@@ -96,10 +99,17 @@ def main():
         print("IDA_DONE "+json.dumps({"reason":reason,"stats":{k:v for k,v in spider.crawler.stats.get_stats().items() if isinstance(v,(str,int,float,bool))}}),flush=True)
     crawler.signals.connect(item_scraped,signal=signals.item_scraped,weak=False)
     crawler.signals.connect(spider_closed,signal=signals.spider_closed,weak=False)
-    process.crawl(crawler,start=args.start,scope=args.scope)
-    from twisted.internet import reactor
+    stop_requested=threading.Event()
     def stop_listener():
-        if sys.stdin.readline().strip()=="STOP":reactor.callFromThread(process.stop)
+        # A raw pipe read avoids waiting on the text IO layer at interpreter exit.
+        # The native crawler sees the same event in its spider and middleware,
+        # independent of whether Twisted has started when the user clicks Stop.
+        try:
+            if os.read(sys.stdin.fileno(),64).strip()==b"STOP":
+                stop_requested.set()
+                print("IDA_STOP "+json.dumps({"requested":True}),flush=True)
+        except (OSError,ValueError):pass
     threading.Thread(target=stop_listener,daemon=True).start()
+    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested)
     process.start()
 if __name__=="__main__":main()

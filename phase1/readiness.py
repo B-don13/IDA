@@ -2,13 +2,13 @@
 
 WGU lesson metadata is a product-specific profile. No custom navigation engine.
 """
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 def textbook_route(url):
     return "/learning/course/" in urlsplit(url).path
 
 def lesson_route(url):
-    path=urlsplit(url).path
+    path=unquote(urlsplit(url).path)
     return textbook_route(url) and ("type@vertical" in path or "/unit-" in path)
 
 # Require actual metadata and rendered navigation, not an arbitrary sleep or

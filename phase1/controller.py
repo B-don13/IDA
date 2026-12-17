@@ -75,6 +75,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                     diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                     progress(f"Discovered {len(pages)} unique pages")
                 elif prefix=="IDA_ISSUE":issues.append(data)
+                elif prefix=="IDA_STOP":diagnostic({"event":"worker_stop_received",**json.loads(data)})
                 elif prefix=="IDA_DONE":
                     done=True
                     summary=json.loads(data)
