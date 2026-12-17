@@ -4,7 +4,8 @@ from dataclasses import asdict
 from . import __version__
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
-from .controller import browser_endpoint,default_scope,discover,capture
+from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
+from .identity import logical_url
 from .metadata import plan_paths
 
 class App:
@@ -12,7 +13,7 @@ class App:
         self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1120,root.winfo_screenwidth()-60)}x{min(670,root.winfo_screenheight()-150)}+20+20");root.minsize(820,510)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
-        self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[]
+        self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
@@ -49,6 +50,7 @@ class App:
         self.group_box=ttk.Combobox(options,textvariable=self.group,width=21,state="readonly")
         self.group_box.pack(side="left",padx=5)
         ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
+        self.retry_discover_btn=ttk.Button(actions,text="Retry discovery failures",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
         ttk.Button(actions,text="Discovery / errors",command=self.show_issues).pack(side="right",padx=4)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
@@ -114,7 +116,7 @@ class App:
         summary=f"{len(self.pages)} discovered, {len(self.done)} saved. Scope: {self.input_key()[1]}\nUnresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
         win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
         field=tk.Text(win,wrap="word");field.pack(fill="both",expand=True,padx=8,pady=8)
-        field.insert("1.0",summary+"\n\n".join(self.discovery_issues+self.operation_errors+[f"{self.pages[i].heading}: {s}" for i,s in self.row_status.items()]));field.configure(state="disabled")
+        field.insert("1.0",summary+"\n\n".join(self.discovery_issues+self.operation_errors+[f"{self.pages[i].heading}: {s}" for i,s in self.row_status.items() if s.startswith("Failed")]));field.configure(state="disabled")
     def toggle(self,e):
         if self.active:return
         i=self.tree.identify_row(e.y)
@@ -129,7 +131,8 @@ class App:
             index=int(i)
             messagebox.showinfo("Page details",self.pages[index].url+"\n\nOutput: "+str(self.paths[index])+"\n\n"+self.row_status.get(index,"Ready"))
     def refresh(self):
-        self.paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
         if hasattr(self,"group_box"):
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
             self.group_box.configure(values=groups)
@@ -141,7 +144,8 @@ class App:
         fresh=self.inventory_key==self.input_key()
         self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])
         for widget in (self.url_entry,self.scope_entry,self.auto_btn):widget.state(["disabled"] if self.active else ["!disabled"])
-        for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
+        for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done or self.locked_paths else ["!disabled"])
+        self.retry_discover_btn.state(["!disabled"] if fresh and not self.active and self.failure_seeds() else ["disabled"])
         self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
     def launch(self,work):
@@ -151,17 +155,65 @@ class App:
             except Exception as e:self.events.put(("error",str(e)))
             finally:self.events.put(("finished",))
         threading.Thread(target=run,daemon=True).start()
-    def start_discover(self):
+    def failure_seeds(self):
+        seeds=[]
+        for issue in self.discovery_issues:
+            try:
+                data=json.loads(issue)
+                if isinstance(data,dict) and data.get("url"):seeds.append(data["url"])
+            except (ValueError,TypeError):pass
+        return list(dict.fromkeys(seeds))
+    def start_discover(self,retry=False):
         if self.active:return
         try:
             url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
             ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.inventory_key=(url,scope)
+        if retry:
+            if self.inventory_key!=(url,scope):self.status.set("Address or scope changed; start a new discovery.");return
+            seeds=self.failure_seeds()
+            if not seeds:self.status.set("No unresolved discovery addresses to retry.");return
+            known=[p.url for p in self.pages]
+            self.status.set(f"Retrying {len(seeds)} discovery addresses using Scrapy…")
+            def work():
+                accepted=set()
+                def record(d):
+                    if d.get("event")=="accepted_request":accepted.add(logical_url(d["requested_url"]))
+                    self.events.put(("diagnostic",d))
+                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known)
+                self.events.put(("discovery_retried",pages,issues,accepted))
+            self.launch(work)
+            return
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=(url,scope)
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)))
             self.events.put(("discovered",pages,issues))
         self.launch(work)
+    def apply_recovery(self,new_pages,new_issues,accepted):
+        old={p.url:(p,self.paths[i],i in self.selected,i in self.done,self.row_status.get(i,"Ready")) for i,p in enumerate(self.pages)}
+        merged={p.url:p for p in self.pages}
+        merged.update({p.url:p for p in new_pages if p.url not in merged})
+        self.pages=sort_pages(merged.values())
+        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        used={str(x[1]).casefold() for x in old.values()};new_fixed={url:v[1] for url,v in old.items()}
+        for p,candidate in zip(self.pages,paths):
+            if p.url in new_fixed:continue
+            target=candidate;n=2
+            while str(target).casefold() in used:
+                target=candidate.with_name(f"{candidate.stem} ({n}){candidate.suffix}");n+=1
+            new_fixed[p.url]=target;used.add(str(target).casefold())
+        self.locked_paths=new_fixed
+        self.done={i for i,p in enumerate(self.pages) if p.url in old and old[p.url][3]}
+        self.selected={i for i,p in enumerate(self.pages) if p.url not in old or old[p.url][2]}
+        self.row_status={i:old[p.url][4] for i,p in enumerate(self.pages) if p.url in old}
+        def unresolved(issue):
+            try:
+                d=json.loads(issue)
+                return logical_url(d["url"]) not in accepted if isinstance(d,dict) and d.get("url") else True
+            except (ValueError,TypeError):return True
+        self.discovery_issues=list(dict.fromkeys([s for s in self.discovery_issues if unresolved(s)]+new_issues))
+        self.status.set(f"Recovery complete: {len(self.pages)} pages; {len(self.discovery_issues)} unresolved; {len(self.done)} previously saved.")
+        self.refresh()
     def start_capture(self,retry=False):
         if self.active or self.inventory_key!=self.input_key():return
         try:ep=self.endpoint_override or browser_endpoint()
@@ -185,11 +237,13 @@ class App:
                     self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
                     self.status.set(f"{len(self.pages)} pages found"+(f"; {len(e[2])} unresolved issues" if e[2] else "")+(". Stopped." if self.stop_event.is_set() else ". Review and select pages."))
                     self.refresh()
+                elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
                 elif kind=="captured":
                     for i,(ok,msg) in e[2].items():
                         if ok:self.done.add(e[1][i])
-                    ok=sum(v[0] for v in e[2].values());self.status.set(f"{ok} saved; {len(e[2])-ok} failed; {len(e[1])-len(e[2])} not attempted.")
+                    failures=sum(v.startswith("Failed") for v in self.row_status.values())
+                    self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
                 elif kind=="diagnostic":self.diagnostics.append(e[1])
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()

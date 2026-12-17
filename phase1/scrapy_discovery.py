@@ -84,15 +84,16 @@ class ExistingBrowserMiddleware:
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
-    def __init__(self,start,scope,stop_requested=None,*args,**kwargs):
-        self.start_urls=[logical_url(start)]
+    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,*args,**kwargs):
+        self.start_urls=[logical_url(url) for url in (seeds or [start])]
+        self.known=set(logical_url(url) for url in (known or []))
         self.stop_requested=stop_requested or threading.Event()
         s=scope.rstrip("/")
         self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
         super().__init__(*args,**kwargs)
     def normalize_links(self,links):
         for link in links:link.url=logical_url(link.url)
-        return links
+        return [link for link in links if link.url not in self.known]
     def parse_start_url(self,response,**kwargs):
         return self.page_record(response)
     def page_record(self,response):
@@ -102,7 +103,7 @@ class WebsiteSpider(CrawlSpider):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");args=p.parse_args()
     # Each invocation uses a fresh Scrapy process and native queue.
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
@@ -129,6 +130,8 @@ def main():
                 print("IDA_STOP "+json.dumps({"requested":True}),flush=True)
         except (OSError,ValueError):pass
     threading.Thread(target=stop_listener,daemon=True).start()
-    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested)
+    seeds=json.loads(open(args.seed_file,encoding="utf-8").read()) if args.seed_file else None
+    known=json.loads(open(args.known_file,encoding="utf-8").read()) if args.known_file else None
+    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known)
     process.start()
 if __name__=="__main__":main()

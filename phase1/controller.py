@@ -33,68 +33,79 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
+    if seeds is not None:
+        if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
-    pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set()
-    with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
-        incoming=queue.Queue()
-        def drain():
-            try:
-                for line in proc.stdout:incoming.put(line)
-            finally:incoming.put(None)
-        reader=threading.Thread(target=drain,daemon=True);reader.start()
-        stop_sent=None
-        while True:
-            if stopped() and stop_sent is None:
-                stop_sent=time.monotonic()
-                progress("Stopping discovery after the current browser request…")
+    pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set();started=time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="ida-discovery-") as workdir:
+        if seeds is not None:
+            seed_file=Path(workdir)/"retry-seeds.json";seed_file.write_text(json.dumps(seeds),encoding="utf-8")
+            args.extend(["--seed-file",str(seed_file)])
+        if known is not None:
+            known_file=Path(workdir)/"already-discovered.json";known_file.write_text(json.dumps(known),encoding="utf-8")
+            args.extend(["--known-file",str(known_file)])
+        with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+            incoming=queue.Queue()
+            def drain():
                 try:
-                    proc.stdin.write("STOP\n");proc.stdin.flush()
-                except (OSError,ValueError):pass
-            if stop_sent is not None and time.monotonic()-stop_sent>100:
-                issues.append("Discovery worker did not stop cooperatively; terminated. Check for an unfinished IDA tab.")
-                proc.terminate();break
-            try:line=incoming.get(timeout=.2)
-            except queue.Empty:continue
-            if line is None:break
-            prefix,_,data=line.partition(" ")
-            if not prefix.startswith("IDA_"):diagnostics.append(line.rstrip());diagnostics=diagnostics[-30:]
-            try:
-                if prefix=="IDA_PAGE":
-                    r=json.loads(data)
-                    p=extract(r["html"],r["url"])
-                    d=html.fromstring(r["html"])
-                    if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
-                        raise ValueError("Unavailable or unsuitable rendered page")
-                    if lesson_route(r["url"]) and not p.wgu:
-                        pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title});continue
-                    if textbook_route(r["url"]) and not p.wgu:
-                        diagnostic({"event":"navigation_only","url":r["url"]})
-                        continue
-                    resolved.update([logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url])
-                    if p.url in pages:
-                        if pages[p.url]!=p:issues.append("Conflicting metadata for "+p.url)
-                        diagnostic({"event":"duplicate_alias","url":r.get("requested_url",r["url"]),"identity":p.url})
-                    else:
-                        pages[p.url]=p
-                        diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
-                    progress(f"Discovered {len(pages)} unique pages")
-                elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
-                elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
-                    event=json.loads(data)
-                    diagnostic({"event":"render_attempt" if prefix=="IDA_ATTEMPT" else "native_retry",**event})
-                    if prefix=="IDA_ATTEMPT":pending.append(event)
-                elif prefix=="IDA_STOP":diagnostic({"event":"worker_stop_received",**json.loads(data)})
-                elif prefix=="IDA_DONE":
-                    done=True
-                    summary=json.loads(data)
-                    diagnostic({"event":"crawler_summary",**summary})
-                    reason=summary.get("reason")
-                    if not pages:issues.append(str(summary))
-                    if reason!="finished":issues.append("Crawler stopped: "+str(reason))
-            except Exception as exc:issues.append(str(exc))
-        code=proc.wait()
+                    for line in proc.stdout:incoming.put(line)
+                finally:incoming.put(None)
+            reader=threading.Thread(target=drain,daemon=True);reader.start()
+            stop_sent=None
+            while True:
+                if stopped() and stop_sent is None:
+                    stop_sent=time.monotonic()
+                    progress("Stopping discovery after the current browser request…")
+                    try:
+                        proc.stdin.write("STOP\n");proc.stdin.flush()
+                    except (OSError,ValueError):pass
+                if stop_sent is not None and time.monotonic()-stop_sent>100:
+                    issues.append("Discovery worker did not stop cooperatively; terminated. Check for an unfinished IDA tab.")
+                    proc.terminate();break
+                try:line=incoming.get(timeout=.2)
+                except queue.Empty:continue
+                if line is None:break
+                prefix,_,data=line.partition(" ")
+                if not prefix.startswith("IDA_"):diagnostics.append(line.rstrip());diagnostics=diagnostics[-30:]
+                try:
+                    if prefix=="IDA_PAGE":
+                        r=json.loads(data)
+                        p=extract(r["html"],r["url"])
+                        d=html.fromstring(r["html"])
+                        if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
+                            raise ValueError("Unavailable or unsuitable rendered page")
+                        if lesson_route(r["url"]) and not p.wgu:
+                            pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title});continue
+                        if textbook_route(r["url"]) and not p.wgu:
+                            diagnostic({"event":"navigation_only","url":r["url"]})
+                            continue
+                        resolved.update([logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url])
+                        diagnostic({"event":"accepted_request","requested_url":r.get("requested_url",r["url"]),"identity":p.url})
+                        if p.url in pages:
+                            if pages[p.url]!=p:issues.append("Conflicting metadata for "+p.url)
+                            diagnostic({"event":"duplicate_alias","url":r.get("requested_url",r["url"]),"identity":p.url})
+                        else:
+                            pages[p.url]=p
+                            diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
+                        progress(f"Discovered {len(pages)} unique pages")
+                    elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
+                    elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
+                        event=json.loads(data)
+                        diagnostic({"event":"render_attempt" if prefix=="IDA_ATTEMPT" else "native_retry",**event})
+                        if prefix=="IDA_ATTEMPT":pending.append(event)
+                    elif prefix=="IDA_STOP":diagnostic({"event":"worker_stop_received",**json.loads(data)})
+                    elif prefix=="IDA_TIMING":diagnostic(json.loads(data))
+                    elif prefix=="IDA_DONE":
+                        done=True
+                        summary=json.loads(data)
+                        diagnostic({"event":"crawler_summary",**summary})
+                        reason=summary.get("reason")
+                        if not pages:issues.append(str(summary))
+                        if reason!="finished":issues.append("Crawler stopped: "+str(reason))
+                except Exception as exc:issues.append(str(exc))
+            code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
     unresolved={}
     for issue in pending:
@@ -103,8 +114,11 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         else:unresolved[key]=issue
     issues.extend(json.dumps(issue,ensure_ascii=False) for issue in unresolved.values())
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
-    diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code})
-    return sorted(pages.values(),key=lambda p:(int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url)),issues
+    diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
+    return sort_pages(pages.values()),issues
+
+def sort_pages(pages):
+    return sorted(pages,key=lambda p:(int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url))
 
 def verify(content,p):
     d=html.fromstring(content)
