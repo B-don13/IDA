@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.15.0-alpha.1
+# IDA Phase 1 — Windows 0.16.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -53,3 +53,6 @@ The preferred complete package is the standalone native Windows installer built 
 
 ## Individual original images
 Enable **Individual images** before discovery to include separate image file candidates in addition to complete SingleFile HTML page captures. This uses native rendered image links and Playwright response MIME metadata (PNG, JPEG, SVG, WebP, GIF, AVIF, TIFF/BMP/ICO). The established Requests original-byte streaming adapter performs downloads and the normal receipt handles recovery. The option is off by default so a textbook scan continues to show its lesson-page inventory without potentially hundreds of icons; enabling it invalidates existing discovery and triggers a fresh scan. The preference is retained in workflow presets and resumable local inventory.
+
+## Robust capture identity validation
+Ordinary website headings and titles are normalized for insignificant browser and SingleFile whitespace reflows before validating identity. Meaningful actual title/heading changes still reject stale or incorrect capture. This correction follows real hosted public-site evidence and is not a WGU-specific workaround.

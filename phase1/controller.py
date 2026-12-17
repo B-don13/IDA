@@ -5,7 +5,7 @@ from pathlib import Path
 import os, re, time, tempfile, uuid, subprocess, sys, json, queue, threading
 from urllib.parse import urlsplit
 from lxml import html
-from .metadata import extract, plan_paths
+from .metadata import extract, plan_paths, normalize_space
 from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url
 from .receipt import Receipt
@@ -166,8 +166,8 @@ def verify(content,p):
     if d.xpath('//input[@type="password"]'):raise ValueError("Capture appears to be a login page")
     if p.wgu and not captured.wgu:raise ValueError("Captured textbook metadata incomplete")
     if captured.url!=p.url:raise ValueError("Captured canonical address differs from discovery")
-    if p.heading and captured.heading!=p.heading:raise ValueError(f"Captured heading differs from discovery: expected {p.heading!r}, captured {captured.heading!r}")
-    if p.title and captured.title!=p.title:raise ValueError("Captured title differs from discovery")
+    if p.heading and normalize_space(captured.heading)!=normalize_space(p.heading):raise ValueError(f"Captured heading differs from discovery: expected {p.heading!r}, captured {captured.heading!r}")
+    if p.title and normalize_space(captured.title)!=normalize_space(p.title):raise ValueError("Captured title differs from discovery")
     if p.wgu:
         frame=d.xpath('string(//iframe[@id="unit-iframe"]/@srcdoc)')
         if not frame.strip():raise ValueError("Embedded lesson was not saved")

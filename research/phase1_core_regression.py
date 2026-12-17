@@ -139,3 +139,19 @@ picture=candidate({"url":"https://example.org/hidden-image","status":200,
                    "content_type":"image/svg+xml","request_type":"fetch"},image_parent)
 assert picture.mime_type=="image/svg+xml" and plan_paths([picture])[0].suffix==".svg"
 print("IDA_INDIVIDUAL_IMAGES_PASS opt-in DOM inclusion and native response image classification")
+
+from phase1.controller import verify as verify_singlefile
+from phase1.metadata import normalize_space
+url="https://example.org/world/countries"
+discovery_html='<html><title>Countries of the World: A Simple Example</title><h1>Countries of the World: A Simple Example\n                            250 items</h1></html>'
+capture_html='<html><title>Countries of the World: A Simple Example</title><h1>Countries of the World: A Simple Example\n 250 items</h1></html>'
+discovery_page=extract(discovery_html,url)
+assert discovery_page.heading=="Countries of the World: A Simple Example 250 items"
+assert normalize_space("Something\n \tElse")=="Something Else"
+assert verify_singlefile(capture_html,discovery_page)
+assert "250 items" in plan_paths([discovery_page])[0].name
+try:
+    verify_singlefile(capture_html.replace("250 items","251 items"),discovery_page)
+    raise AssertionError("A semantically different heading was silently accepted")
+except ValueError:pass
+print("IDA_WHITESPACE_PASS legitimate SingleFile indentation reflow accepted; changed heading rejected")

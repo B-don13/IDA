@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from datetime import date
 import re
+import unicodedata
 from urllib.parse import urljoin, urlsplit
 from lxml import html
 from .identity import logical_url
@@ -31,6 +32,14 @@ class Page:
     observed_method: str = ""
     download_name: str = ""
     site: str = ""
+
+def normalize_space(value):
+    """Preserve semantic text while ignoring insignificant browser whitespace.
+
+    HTML serialization and SingleFile may reflow indentation around inline
+    elements. File names and capture identity must not depend on this markup.
+    """
+    return " ".join(unicodedata.normalize("NFC",str(value or "")).split())
 
 def generic_section(doc,heading,title=""):
     """Discover ordinary section context from semantic metadata or breadcrumbs.
@@ -68,15 +77,15 @@ def generic_section(doc,heading,title=""):
 
 def extract(content, url, selectors=None):
     doc = html.fromstring(content)
-    title = doc.xpath("string(//title)").strip()
+    title = normalize_space(doc.xpath("string(//title)"))
     part = [x.strip() for x in title.split(" | ")]
-    heading = doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " unit ")]//h3)').strip()
+    heading = normalize_space(doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " unit ")]//h3)'))
     wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and part[1] and part[2])
     canon = doc.xpath('string(//link[@rel="canonical"]/@href)').strip()
     canonical = logical_url(urljoin(url, canon) if canon else url)
-    h1=doc.xpath("string(//h1)").strip()
-    h2=doc.xpath("string(//h2)").strip()
-    h3=doc.xpath("string(//h3)").strip()
+    h1=normalize_space(doc.xpath("string(//h1)"))
+    h2=normalize_space(doc.xpath("string(//h2)"))
+    h3=normalize_space(doc.xpath("string(//h3)"))
     published=(doc.xpath('string(//meta[@property="article:published_time"]/@content)') or
                doc.xpath('string(//meta[@name="date"]/@content)') or
                doc.xpath('string(//time[@datetime]/@datetime)')).strip()
