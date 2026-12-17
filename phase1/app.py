@@ -79,16 +79,18 @@ class App:
         actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
         ttk.Button(actions,text="Select visible",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
-        ttk.Label(options,text="Group:").pack(side="left",padx=(4,0))
-        self.group=tk.StringVar()
-        self.group_box=ttk.Combobox(options,textvariable=self.group,width=39,height=25,state="readonly")
-        self.group_box.pack(side="left",padx=5,fill="x",expand=True)
-        self.group_box.bind("<<ComboboxSelected>>",lambda e:self.refresh())
-        self.group_btn=ttk.Button(options,text="Select only group",command=self.select_group)
-        self.group_btn.pack(side="left")
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
         self.image_check=ttk.Checkbutton(options,text="Individual images",variable=self.include_images)
         self.image_check.pack(side="right",padx=5)
+        group_strip=ttk.Frame(body);group_strip.pack(fill="x",pady=(0,8),before=settings)
+        ttk.Label(group_strip,text="Course / section group:").pack(side="left",padx=(0,8))
+        self.group=tk.StringVar()
+        self.group_box=ttk.Combobox(group_strip,textvariable=self.group,width=62,height=25,state="readonly")
+        self.group_box.pack(side="left",padx=5,fill="x",expand=True)
+        self.group_box.bind("<<ComboboxSelected>>",lambda e:self.refresh())
+        ttk.Button(group_strip,text="Browse groups…",command=self.browse_groups).pack(side="left",padx=5)
+        self.group_btn=ttk.Button(group_strip,text="Select only group",command=self.select_group)
+        self.group_btn.pack(side="left")
         self.retry_discover_btn=ttk.Button(actions,text="Resume pending / retry issues",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
         ttk.Button(actions,text="Resume inventory…",command=self.load_session).pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
@@ -213,14 +215,14 @@ class App:
         messagebox.showinfo(
             "What does discovery scope mean?",
             "The starting website address is where IDA begins. Scope limits which "
-            "page URLs IDA is allowed to follow while discovering.\\n\\n"
+            "page URLs IDA is allowed to follow while discovering.\n\n"
             "Leaving Scope blank uses the entire host (for example, "
             "https://members.example.com/). This can follow links into unrelated "
-            "courses on the same website.\\n\\n"
+            "courses on the same website.\n\n"
             "Entering a specific URL prefix limits traversal to addresses "
             "beginning with that prefix. Be careful: a course may have a "
             "landing-page address different from its lesson addresses, so a "
-            "strict course URL prefix can accidentally exclude its lessons.\\n\\n"
+            "strict course URL prefix can accidentally exclude its lessons.\n\n"
             "The maximum pages/depth and exclusion settings are under Crawl limits. "
             "Course-aware selection using the discovered curriculum is a separate "
             "planned improvement. Changing Scope requires rediscovery; changing "
