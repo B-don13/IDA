@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.10.0-alpha.1
+# IDA Phase 1 — Windows 0.11.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -38,3 +38,6 @@ Native Playwright response events expose supported PDF/Office/media/caption MIME
 
 ## Original file streaming
 IDA delegates ordinary HTTP file transfer to the established Requests 2.34.2 streaming client, inheriting only matching authorized browser cookies. It writes chunkwise to a temporary file before atomically saving, with cancellation. For 401/403 responses, a bounded native Playwright request is a compatibility fallback for small explicitly sized resources. No custom HTTP downloader engine. Sites with non-cookie authentication or inaccessible files are reported, not silently omitted.
+
+## Native discovery controls
+Use **Crawl limits…** in the desktop interface to configure maximum visited pages (1–100,000; default 1,000), link depth (0–500; default 50, zero means unlimited), and comma-separated URL substrings to exclude from discovered links and resources. Native Scrapy DEPTH_LIMIT/CLOSESPIDER_PAGECOUNT and LinkExtractor.deny control traversal; no custom scheduler or crawl engine is used. Changes invalidate the current discovery inventory until rediscovery. These rules are included in user presets and resumable inventory and exported diagnostics. The original starting URL is still visited even if it contains an exclusion substring.

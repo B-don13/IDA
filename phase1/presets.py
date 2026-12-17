@@ -19,7 +19,7 @@ def save_preset(name,settings,path=None):
         raise ValueError("Preset name must be 1-80 characters without slashes")
     path=Path(path or default_path())
     existing=read_presets(path)
-    clean={key:settings[key] for key in ("name_mode","section_folders","file_template","folder_template","custom_selectors") if key in settings}
+    clean={key:settings[key] for key in ("name_mode","section_folders","file_template","folder_template","custom_selectors","max_pages","max_depth","exclude_terms") if key in settings}
     existing[name]=clean
     path.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix=".ida-presets-",suffix=".tmp",dir=path.parent)

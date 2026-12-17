@@ -83,3 +83,16 @@ assert candidate({**headless,"content_type":"application/json"},source) is None
 stream=candidate({**headless,"content_type":"application/vnd.apple.mpegurl"},source)
 assert stream.kind=="media" and plan_paths([stream])[0].suffix==".mp4"
 print("IDA_OBSERVED_PASS native response MIME classification, extensionless PDF, stream output, unsupported exclusion")
+
+from scrapy.http import HtmlResponse
+from phase1.scrapy_discovery import WebsiteSpider
+scope="https://example.org/limits/"
+spider=WebsiteSpider(start=scope+"root",scope=scope,exclude_terms=["private","ignore-me"])
+ex=spider._rules[0].link_extractor
+document=HtmlResponse(url=scope+"root",body=(
+    '<a href="/limits/child">Child</a><a href="/limits/private">Private</a>'
+    '<a href="/limits/ignore-me">Exclude</a><a href="/other">Wrong scope</a>'
+).encode(),encoding="utf-8")
+urls=[l.url for l in ex.extract_links(document)]
+assert urls==[scope+"child"],urls
+print("IDA_CRAWL_RULES_PASS native Scrapy LinkExtractor scope and literal exclusions")

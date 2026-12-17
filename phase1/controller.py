@@ -38,8 +38,11 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
+    if not (1 <= int(max_pages) <= 100000):raise ValueError("Maximum pages must be between 1 and 100,000")
+    if not (0 <= int(max_depth) <= 500):raise ValueError("Depth must be between 0 and 500 (0 = unlimited)")
+    exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
     if seeds is not None:
         if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
     if getattr(sys,"frozen",False):worker=[sys.executable,"--scrapy-worker"]
@@ -55,6 +58,9 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         if known is not None:
             known_file=Path(workdir)/"already-discovered.json";known_file.write_text(json.dumps(known),encoding="utf-8")
             args.extend(["--known-file",str(known_file)])
+        if exclude_terms:
+            excluded_file=Path(workdir)/"excluded-url-terms.json";excluded_file.write_text(json.dumps(exclude_terms),encoding="utf-8")
+            args.extend(["--exclude-file",str(excluded_file)])
         with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
             incoming=queue.Queue()
             def drain():
@@ -101,6 +107,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                             pages[p.url]=p
                             diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                         for resource in extract_candidates(r["html"],p):
+                            if any(s.casefold() in resource.url.casefold() for s in exclude_terms):continue
                             if resource.url not in pages:
                                 pages[resource.url]=resource
                                 diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
@@ -133,7 +140,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         parent=sources.get(logical_url(item["page_url"]))
         if parent is None:continue
         resource=observed_candidate(item,parent)
-        if resource is None:continue
+        if resource is None or any(s.casefold() in resource.url.casefold() for s in exclude_terms):continue
         current=pages.get(resource.url)
         if current is None:
             pages[resource.url]=resource

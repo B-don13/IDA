@@ -1,7 +1,7 @@
 name: IDA standalone Windows build qualification
 on:
   push:
-    branches: [research/windows-standalone, development/consolidated-v1]
+    branches: [research/windows-standalone, development/consolidated-v1, development/crawl-controls]
     paths: ['ida_entry.py','ida.spec','research/ida_standalone_package.py',
             '.github/workflows/ida-windows-standalone.yml','phase1/**']
 permissions:
