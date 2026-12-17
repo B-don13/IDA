@@ -8,6 +8,7 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
 if errorlevel 1 (
   "%~dp0.venv\Scripts\python.exe" -m pip install -r "%~dp0requirements.txt" || goto fail
 )
+if /i "%~1"=="--setup-only" exit /b 0
 "%~dp0.venv\Scripts\python.exe" -m phase1.app
 exit /b %errorlevel%
 :fail

@@ -9,7 +9,7 @@ from .metadata import plan_paths
 
 class App:
     def __init__(self,root):
-        self.root=root;root.title("IDA — Website acquisition");root.geometry("1120x670");root.minsize(840,540)
+        self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1120,root.winfo_screenwidth()-60)}x{min(670,root.winfo_screenheight()-150)}+20+20");root.minsize(820,510)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
         self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[]
@@ -42,18 +42,19 @@ class App:
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
         self.section_check=ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh);self.section_check.pack(side="left",padx=8)
         self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn]
-        ttk.Button(options,text="Select all",command=lambda:self.select(True)).pack(side="right")
-        ttk.Button(options,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
+        actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
+        ttk.Button(actions,text="Select all",command=lambda:self.select(True)).pack(side="right")
+        ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
         self.group=tk.StringVar()
-        self.group_box=ttk.Combobox(options,textvariable=self.group,width=28,state="readonly")
+        self.group_box=ttk.Combobox(options,textvariable=self.group,width=21,state="readonly")
         self.group_box.pack(side="left",padx=5)
         ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
-        ttk.Button(options,text="Report…",command=self.export_report).pack(side="right",padx=4)
-        ttk.Button(options,text="Details",command=self.show_issues).pack(side="right",padx=4)
+        ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
+        ttk.Button(actions,text="Discovery / errors",command=self.show_issues).pack(side="right",padx=4)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(grid,columns=("selected","heading","path","status"),show="headings",selectmode="none")
-        for col,label,width in [("selected","Save",55),("heading","Page",310),("path","Output file (preview)",445),("status","Status",300)]:
-            self.tree.heading(col,text=label);self.tree.column(col,width=width,stretch=col in ("heading","path"))
+        for col,label,width in [("selected","Save",55),("heading","Page",200),("path","Output file (preview)",345),("status","Status",245)]:
+            self.tree.heading(col,text=label);self.tree.column(col,width=width,minwidth=45 if col=="selected" else 80,stretch=col in ("heading","path","status"))
         v=ttk.Scrollbar(grid,orient="vertical",command=self.tree.yview);self.tree.configure(yscrollcommand=v.set)
         h=ttk.Scrollbar(grid,orient="horizontal",command=self.tree.xview);self.tree.configure(xscrollcommand=h.set)
         h.pack(side="bottom",fill="x");v.pack(side="right",fill="y");self.tree.pack(side="left",fill="both",expand=True)
@@ -64,9 +65,15 @@ class App:
         self.acquire_btn=ttk.Button(footer,text="Acquire selected",style="Primary.TButton",command=self.start_capture);self.acquire_btn.pack(side="right")
         self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.request_stop);self.stop_btn.pack(side="right",padx=6)
-        ttk.Label(footer,textvariable=self.status,wraplength=540).pack(side="left",fill="x",expand=True)
+        ttk.Label(footer,textvariable=self.status,wraplength=390).pack(side="left",fill="x",expand=True)
         self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
+        self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.root.after(100,self.poll);self.refresh()
+    def close_window(self):
+        if self.active:
+            self.request_stop()
+            self.root.after(250,self.close_window)
+        else:self.root.destroy()
     def request_stop(self):
         self.stop_event.set();self.status.set("Stopping; finishing current operation…")
     def set_scope(self):
