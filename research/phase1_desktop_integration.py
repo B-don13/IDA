@@ -367,7 +367,9 @@ try:
         invalid_bridge=app_controller.BRIDGE_ID
         app_controller.BRIDGE_ID="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         try:
-            file_results=app_controller.capture([file_only],plan_paths([file_only]),ROOT/"original_only",ep)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                file_results=executor.submit(app_controller.capture,[file_only],plan_paths([file_only]),ROOT/"original_only",ep).result(timeout=90)
         finally:app_controller.BRIDGE_ID=invalid_bridge
         exact=list((ROOT/"original_only").rglob("*.pdf"))
         assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES.encode("utf-8")
