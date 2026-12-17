@@ -8,6 +8,7 @@ from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from lxml import html
 from .metadata import Page
+from .link_policy import is_resource_link, inferred_extension
 
 STREAMS={".m3u8",".mpd"}
 FILES={".pdf",".doc",".docx",".xls",".xlsx",".ppt",".pptx",".csv",".txt",
@@ -34,12 +35,22 @@ def extract_candidates(content,source,include_images=False):
             extension=u.path.rsplit("/",1)[-1].lower()
             extension=("."+extension.rsplit(".",1)[-1]) if "." in extension else ""
             marked_download=(node.tag=="a" and node.get("download") is not None)
-            if extension not in FILES and extension not in STREAMS and not marked_download:continue
+            title_hint=(node.get("download") or node.get("title") or
+                        node.get("aria-label") or " ".join(node.itertext()).strip() or
+                        node.get("alt") or "")
+            if not is_resource_link(url,title_hint,marked_download):continue
             name=(node.get("download") or node.get("title") or
                   node.get("aria-label") or " ".join(node.itertext()).strip() or
                   node.get("alt") or u.path.rstrip("/").split("/")[-1] or "Resource")
             name=" ".join(str(name).split())[:150]
             kind="media" if extension in STREAMS else "file"
+            hint=inferred_extension(name) if not extension else ""
+            # The extension is inferred only; do not misrepresent it as MIME evidence.
+            if hint and name.lower().startswith(("download ","get ","save ")):
+                label={".mp4":"Video",".mp3":"Audio",".pdf":"PDF",".zip":"Archive"}.get(hint,"Resource")
+                name=(source.heading or source.title or "Resource")+" - "+label
             result.setdefault(url,Page(url,name,name,source.section,source.course,
-                                       source.wgu,kind=kind,source_page=source.url,link_text=name,custom=dict(source.custom),site=source.site))
+                                       source.wgu,kind=kind,source_page=source.url,
+                                       link_text=title_hint or name,custom=dict(source.custom),
+                                       site=source.site,extension_hint=hint))
     return list(result.values())
