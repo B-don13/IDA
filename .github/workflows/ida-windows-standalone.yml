@@ -1,7 +1,7 @@
 name: IDA standalone Windows build qualification
 on:
   push:
-    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe, development/windows-installer, development/release-candidate, development/individual-images, development/final-integration]
+    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe, development/windows-installer, development/release-candidate, development/individual-images, development/final-integration, development/test3-integrated-candidate]
     paths: ['ida_entry.py','ida.spec','research/ida_standalone_package.py',
             '.github/workflows/ida-windows-standalone.yml','phase1/**','installer/IDA.iss','research/ida_installer_qualification.py']
 permissions:
