@@ -179,6 +179,7 @@ links=spider.normalize_links(candidates)
 assert any(x.url.endswith("/lesson-two") for x in links)
 assert not any("download_link" in x.url or "sign_out" in x.url for x in links)
 assert is_resource_link(testroot+"video_download_link/123","Download this video")
+assert is_resource_link(testroot+"video_download_link/123")  # old retry seed without link text
 assert excluded_action("https://test.example/sign_out")
 assert not is_resource_link(testroot+"lesson-two","Read this lesson")
 report={"pages":[{"url":"https://site.test/file.mp4?X-Amz-Signature=123&token=abc"}],
@@ -188,3 +189,28 @@ assert json.loads(json.dumps(clean))==clean
 assert "token=abc" not in json.dumps(clean) and "secret=2" not in json.dumps(clean)
 assert issue_counts(['{"status":"deferred"}','{"error":"unreachable"}'])==(1,1)
 print("IDA_ROUTING_PASS download candidate preserved, browser navigation suppressed, source/naming, valid diagnostic JSON, deferred status")
+
+
+# Test 3 corpus exposed repeated course section names across three courses.
+# Corroborate course titles against independently discovered landing headings.
+from phase1.associations import associate_courses
+course_url="https://lesson.example/"
+landing=Page(course_url+"catalog/alpha","Example Course A","Example Course A","","",False)
+unit1=Page(course_url+"unit/a","Unit A","Unit A","Introduction (5m)","",False,h2="Example Course A")
+unit2=Page(course_url+"unit/b","Unit B","Unit B","Introduction (5m)","",False,h2="Example Course A")
+other_landing=Page(course_url+"catalog/beta","Example Course B","Example Course B","","",False)
+other1=Page(course_url+"unit/c","Unit C","Unit C","Introduction (5m)","",False,h2="Example Course B")
+other2=Page(course_url+"unit/d","Unit D","Unit D","Introduction (5m)","",False,h2="Example Course B")
+file=Page(course_url+"video_download_link/10","Video","Video","","",False,kind="file",
+    source_page=unit1.url,extension_hint=".mp4")
+source_pages=[landing,unit1,unit2,other_landing,other1,other2,file]
+associated=associate_courses(source_pages)
+assert associated[0].course=="Example Course A" and associated[1].course=="Example Course A"
+assert associated[3].course=="Example Course B" and associated[4].course=="Example Course B"
+assert associated[6].course=="Example Course A" and associated[6].section=="Introduction (5m)"
+paths=plan_paths(associated)
+assert paths[1].parts[:2]==("Example Course A","Introduction (5m)")
+assert paths[4].parts[:2]==("Example Course B","Introduction (5m)")
+assert paths[6].suffix==".mp4"
+assert associate_courses([intro,practice])==[intro,practice]
+print("IDA_COURSE_CONTEXT_PASS corroborated generic course hierarchy, source-file inheritance, WGU unchanged")

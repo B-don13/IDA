@@ -159,7 +159,14 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
     if folder_template:
         folders=[clean(render_template(page,part)) for part in folder_template.split("/") if part.strip()]
         return PurePosixPath(*folders,file) if folders else PurePosixPath(file)
-    return PurePosixPath(clean(section_label or "Uncategorized"),file) if section_folders else PurePosixPath(file)
+    if section_folders:
+        folder=clean(section_label or "Uncategorized")
+        # A corroborated ordinary-site course name separates repeated
+        # generic section titles across independent courses. WGU is unchanged.
+        if page.course and not page.wgu:
+            return PurePosixPath(clean(page.course),folder,file)
+        return PurePosixPath(folder,file)
+    return PurePosixPath(file)
 
 def plan_paths(pages, *, section_folders=True, use_heading=True,filename_template="",folder_template=""):
     last=last_numbered_section(pages)

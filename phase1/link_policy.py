@@ -10,6 +10,7 @@ RESOURCE_EXTENSIONS=frozenset((
     ".ogg",".mp4",".webm",".vtt",".srt",".m3u8",".mpd",".bin"))
 ACTION_ROUTES=re.compile(r"(?:^|/)(?:sign[_-]?out|log[_-]?out|delete[_-]?account)(?:/|$)",re.I)
 DOWNLOAD_ROUTE=re.compile(r"(?:^|[/_-])(?:download|attachment|export)(?:$|[/_-])",re.I)
+DOWNLOAD_ENDPOINT=re.compile(r"(?:video|audio|media|file|document|pdf)[_-]download(?:[_/-]|$)",re.I)
 DOWNLOAD_LABEL=re.compile(r"\b(?:download|save|get)\b",re.I)
 RESOURCE_LABEL=re.compile(r"\b(?:video|audio|pdf|file|attachment|document|slides|transcript|handout|worksheet|archive|source\s+code|mp4|mp3|zip)\b",re.I)
 
@@ -23,6 +24,7 @@ def resource_suffix(url):
 def is_resource_link(url,text="",explicit_download=False):
     """Recognize link semantics without requesting or downloading its content."""
     if explicit_download or resource_suffix(url) in RESOURCE_EXTENSIONS:return True
+    if DOWNLOAD_ENDPOINT.search(urlsplit(url).path):return True
     label=" ".join(str(text or "").split())
     path=urlsplit(url).path
     return bool(DOWNLOAD_ROUTE.search(path) and RESOURCE_LABEL.search(label)) or bool(DOWNLOAD_LABEL.search(label) and RESOURCE_LABEL.search(label))

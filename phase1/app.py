@@ -76,7 +76,7 @@ class App:
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
         self.image_check=ttk.Checkbutton(options,text="Individual images",variable=self.include_images)
         self.image_check.pack(side="right",padx=5)
-        self.retry_discover_btn=ttk.Button(actions,text="Retry discovery failures",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
+        self.retry_discover_btn=ttk.Button(actions,text="Resume pending / retry issues",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
         ttk.Button(actions,text="Resume inventory…",command=self.load_session).pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
         ttk.Button(actions,text="Discovery / errors",command=self.show_issues).pack(side="right",padx=4)
@@ -360,10 +360,11 @@ class App:
         threading.Thread(target=run,daemon=True).start()
     def failure_seeds(self):
         seeds=[]
+        known_downloads={p.url for p in self.pages if p.kind in ("file","media")}
         for issue in self.discovery_issues:
             try:
                 data=json.loads(issue)
-                if isinstance(data,dict) and data.get("url"):seeds.append(data["url"])
+                if isinstance(data,dict) and data.get("url") and data["url"] not in known_downloads:seeds.append(data["url"])
             except (ValueError,TypeError):pass
         return list(dict.fromkeys(seeds))
     def start_discover(self,retry=False):
@@ -414,7 +415,10 @@ class App:
         def unresolved(issue):
             try:
                 d=json.loads(issue)
-                return logical_url(d["url"]) not in accepted if isinstance(d,dict) and d.get("url") else True
+                if isinstance(d,dict) and d.get("url"):
+                    u=logical_url(d["url"])
+                    return u not in accepted and u not in {p.url for p in self.pages if p.kind in ("file","media")}
+                return True
             except (ValueError,TypeError):return True
         self.discovery_issues=list(dict.fromkeys([s for s in self.discovery_issues if unresolved(s)]+new_issues))
         self.status.set(f"Recovery complete: {len(self.pages)} pages; {len(self.discovery_issues)} unresolved; {len(self.done)} previously saved.")

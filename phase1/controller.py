@@ -6,6 +6,7 @@ import os, re, time, tempfile, uuid, subprocess, sys, json, queue, threading
 from urllib.parse import urlsplit
 from lxml import html
 from .metadata import extract, plan_paths, normalize_space
+from .associations import associate_courses
 from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url
 from .receipt import Receipt
@@ -162,10 +163,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                                              download_name=resource.download_name,observed_method="dom_and_response")
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
-    return sort_pages(pages.values()),issues
+    return sort_pages(associate_courses(pages.values())),issues
 
 def sort_pages(pages):
-    return sorted(pages,key=lambda p:(int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url))
+    return sorted(pages,key=lambda p:(p.course.casefold(),int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url))
 
 def verify(content,p):
     d=html.fromstring(content)
