@@ -1,7 +1,7 @@
 name: IDA standalone Windows build qualification
 on:
   push:
-    branches: [research/windows-standalone, development/consolidated-v1]
+    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe]
     paths: ['ida_entry.py','ida.spec','research/ida_standalone_package.py',
             '.github/workflows/ida-windows-standalone.yml','phase1/**']
 permissions:
@@ -28,7 +28,7 @@ jobs:
       - run: python -m playwright install chromium
       - name: Exercise bundled Scrapy worker in complete Windows integration
         run: |
-          $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA.exe).Path
+          $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA-Worker.exe).Path
           python -m research.phase1_desktop_integration
       - run: python -m research.ida_standalone_package
       - uses: actions/upload-artifact@v4
