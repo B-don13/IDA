@@ -10,6 +10,7 @@ from .session import store as store_session,restore as restore_session,NAME as S
 from .metadata import plan_paths, render_template
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
+from .reporting import redact,issue_counts
 
 class App:
     def __init__(self,root):
@@ -248,8 +249,7 @@ class App:
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
             try:
-                data=json.dumps(self.report_data(),ensure_ascii=False,indent=2)
-                data=re.sub(r"(https?://[^\s\"<>?]+)\?[^\s\"<>]+",r"\1?[redacted]",data)
+                data=json.dumps(redact(self.report_data()),ensure_ascii=False,indent=2)
                 Path(p).write_text(data,encoding="utf-8")
             except OSError as e:messagebox.showerror("Report",str(e))
     def save_session(self):
@@ -306,7 +306,8 @@ class App:
         self.selected.update(i for i,p in enumerate(self.paths) if str(p.parent)==folder)
         self.refresh()
     def show_issues(self):
-        summary=f"{len(self.pages)} discovered, {len(self.done)} saved. Scope: {self.input_key()[1]}\nUnresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
+        failed,deferred=issue_counts(self.discovery_issues)
+        summary=f"{len(self.pages)} discovered, {len(self.done)} saved; {failed} failures, {deferred} deferred. Scope: {self.input_key()[1]}\nUnresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
         win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
         field=tk.Text(win,wrap="word");field.pack(fill="both",expand=True,padx=8,pady=8)
         field.insert("1.0",summary+"\n\n".join(self.discovery_issues+self.operation_errors+[f"{self.pages[i].heading}: {s}" for i,s in self.row_status.items() if s.startswith("Failed")]));field.configure(state="disabled")
@@ -442,7 +443,9 @@ class App:
                 if kind=="status":self.status.set(e[1])
                 elif kind=="discovered":
                     self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
-                    self.status.set(f"{len(self.pages)} pages found"+(f"; {len(e[2])} unresolved issues" if e[2] else "")+(". Stopped." if self.stop_event.is_set() else ". Review and select pages."))
+                    failed,deferred=issue_counts(e[2])
+                     detail=(f"; {failed} failures" if failed else "")+(f"; {deferred} deferred" if deferred else "")
+                     self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
                     self.refresh();self.save_session()
                 elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
