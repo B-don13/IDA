@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.5.0-alpha.1
+# IDA Phase 1 — Windows 0.6.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -24,3 +24,6 @@ The interface supports File name template and Folder template fields, e.g. `{Tit
 
 ## Resume after interruption or restart
 Each completed discovery/acquisition saves a lightweight `IDA-discovery-state.json` beside the output. Click **Resume inventory…** and select that file to restore the selected resource inventory and output paths without recrawling. IDA verifies each saved file against its receipt rather than trusting a previous 'Saved' label. If a file is missing or modified it is shown as pending; existing untracked files are never overwritten. The session file is local and can contain source URLs necessary for retries, so keep it with your personal output. Ordinary HTML/PDF files do not require IDA to view them.
+
+## Supported non-DRM media (development qualification)
+Manifest URLs with .m3u8/.mpd are separate selected Media candidates, handled by the independently qualified yt-dlp 2026.12.12 and FFmpeg specialist. IDA verifies successful decode before saving assembled MP4 outputs. Direct MP4/video/audio and VTT caption links remain original-file candidates. Unsupported/protected streams, network-only/extensionless media and authenticated media-provider compatibility require further qualification; this is not a claim of DRM/provider bypass or a final media implementation.

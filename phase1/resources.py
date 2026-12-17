@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from lxml import html
 from .metadata import Page
 
+STREAMS={".m3u8",".mpd"}
 FILES={".pdf",".doc",".docx",".xls",".xlsx",".ppt",".pptx",".csv",".txt",
        ".epub",".zip",".rar",".7z",".tar",".gz",".png",".jpg",".jpeg",
        ".webp",".gif",".svg",".mp3",".wav",".ogg",".mp4",".webm",
@@ -32,11 +33,12 @@ def extract_candidates(content,source):
             extension=u.path.rsplit("/",1)[-1].lower()
             extension=("."+extension.rsplit(".",1)[-1]) if "." in extension else ""
             marked_download=(node.tag=="a" and node.get("download") is not None)
-            if extension not in FILES and not marked_download:continue
+            if extension not in FILES and extension not in STREAMS and not marked_download:continue
             name=(node.get("download") or node.get("title") or
                   node.get("aria-label") or " ".join(node.itertext()).strip() or
                   node.get("alt") or u.path.rstrip("/").split("/")[-1] or "Resource")
             name=" ".join(str(name).split())[:150]
+            kind="media" if extension in STREAMS else "file"
             result.setdefault(url,Page(url,name,name,source.section,source.course,
-                                       source.wgu,kind="file",source_page=source.url,link_text=name))
+                                       source.wgu,kind=kind,source_page=source.url,link_text=name))
     return list(result.values())

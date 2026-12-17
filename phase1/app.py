@@ -189,7 +189,7 @@ class App:
             if self.group.get() not in groups:self.group.set(groups[0] if groups else "")
         self.tree.delete(*self.tree.get_children())
         for i,(p,path) in enumerate(zip(self.pages,self.paths)):
-            self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",("[File] " if p.kind=="file" else "")+(p.heading or p.title),str(path),self.row_status.get(i,"Ready")))
+            self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",("[File] " if p.kind=="file" else "[Media] " if p.kind=="media" else "")+(p.heading or p.title),str(path),self.row_status.get(i,"Ready")))
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
         fresh=self.inventory_key==self.input_key()
         self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])

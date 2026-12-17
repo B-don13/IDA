@@ -74,6 +74,7 @@ def render_template(page,template):
     return re.sub(r"\{([A-Za-z][A-Za-z0-9]*)\}",field,template)
 
 def output_extension(page):
+    if page.kind=="media":return ".mp4"
     if page.kind=="file":
         ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
         return ext if re.fullmatch(r"\.[a-z0-9]{1,10}",ext) else ".bin"
@@ -90,6 +91,8 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
         section_label=m[1]+" - "+m[2]
         if not filename_template:name=m[1]+"： "+name
     ext=output_extension(page)
+    if page.kind=="media" and name.lower().endswith((".m3u8",".mpd")):
+        name=name.rsplit(".",1)[0]
     if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
     file=clean(name)+ext
     if folder_template:

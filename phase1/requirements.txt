@@ -1,2 +1,4 @@
 Scrapy==2.19.0
 playwright==1.66.0
+yt-dlp==2026.12.12
+imageio-ffmpeg==0.6.0

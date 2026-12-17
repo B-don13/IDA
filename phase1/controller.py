@@ -10,6 +10,7 @@ from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url
 from .receipt import Receipt
 from .resources import extract_candidates
+from .media import acquire_stream
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
 
@@ -167,6 +168,16 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             diagnostic({"event":"existing_file_verified","url":p.url,"path":str(rel)})
                             continue
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
+                    if p.kind=="media":
+                        progress(i,"Acquiring supported non-DRM media using yt-dlp")
+                        result=acquire_stream(p.url,dest,progress=lambda msg:progress(i,msg),stopped=stopped)
+                        diagnostic({"event":"media_acquired","url":p.url,**result,"source":p.source_page,
+                                    "duration_ms":round((time.monotonic()-capture_started)*1000)})
+                        try:output_receipt.record(rel,p)
+                        except (OSError,ValueError) as exc:
+                            diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
+                        results[i]=(True,str(dest));progress(i,"Saved assembled media")
+                        continue
                     if p.kind=="file":
                         progress(i,"Retrieving original file with browser session")
                         response=context.request.get(p.url,timeout=60000)
