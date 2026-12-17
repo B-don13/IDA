@@ -2,7 +2,7 @@ name: IDA Phase 1 SingleFile browser API qualification
 on:
   push:
     branches: [research/phase1-engine-qualification]
-    paths: ['.github/workflows/ida-phase1-extension-qualification.yml']
+    paths: ['.github/workflows/ida-phase1-extension-qualification.yml', 'research/phase1_extension_qualification.py']
 permissions:
   contents: read
 jobs:
