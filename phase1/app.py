@@ -444,8 +444,8 @@ class App:
                 elif kind=="discovered":
                     self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
                     failed,deferred=issue_counts(e[2])
-                     detail=(f"; {failed} failures" if failed else "")+(f"; {deferred} deferred" if deferred else "")
-                     self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
+                    detail=(f"; {failed} failures" if failed else "")+(f"; {deferred} deferred" if deferred else "")
+                    self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
                     self.refresh();self.save_session()
                 elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
