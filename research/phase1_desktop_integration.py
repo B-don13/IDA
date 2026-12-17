@@ -402,6 +402,41 @@ try:
         assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES.encode("utf-8")
         assert file_results[0][0] is True
         record("file_only_without_singlefile",{"exact":True,"bytes":len(exact[0].read_bytes())})
+        # Optional genuinely external public website smoke. This test is kept
+        # separate from deterministic release CI because remote sites can change.
+        if os.environ.get("IDA_EXTERNAL_LIVE")=="1":
+            external=[]
+            for label,start,scope in [
+                ("quotes","https://quotes.toscrape.com/","https://quotes.toscrape.com/"),
+                ("countries","https://www.scrapethissite.com/pages/simple/",
+                             "https://www.scrapethissite.com/pages/simple/")]:
+                root.destroy();root=tk.Tk();app=App(root)
+                app.endpoint_override=ep;app.sf_id_override=sf_id
+                app.url.set(start);app.scope.set(scope)
+                app.max_pages.set("3");app.max_depth.set("2")
+                app.destination.set(str(ROOT/"external"/label));root.update()
+                app.discover_btn.invoke();pump(160)
+                assert app.pages,("No pages discovered on real public site",label,app.discovery_issues)
+                unique={p.url for p in app.pages}
+                assert len(unique)==len(app.pages)
+                options=[i for i,p in enumerate(app.pages) if p.kind=="html"]
+                assert options,("No readable HTML pages found",label)
+                app.selected=set(options[:min(2,len(options))]);app.refresh()
+                app.acquire_btn.invoke();pump(160)
+                assert all(i in app.done for i in app.selected),("Real public SingleFile failure",label,app.row_status)
+                inspected=[]
+                for i in sorted(app.selected):
+                    path=ROOT/"external"/label/app.paths[i]
+                    data=path.read_bytes()
+                    from lxml import html as lxml_html
+                    text=" ".join(lxml_html.fromstring(data).xpath("//body//text()"))
+                    assert len(text)>100 and len(data)>1000,(label,str(path),len(data),len(text))
+                    inspected.append({"page":app.pages[i].url,"file":app.paths[i].as_posix(),
+                                      "bytes":len(data),"sha256":__import__("hashlib").sha256(data).hexdigest(),
+                                      "offline_text_length":len(text)})
+                external.append({"site":label,"discovered":len(unique),"saved":inspected,"issues":app.discovery_issues})
+                record("external_site_"+label,external[-1])
+            record("external_public",{"status":"PASS","websites":external})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
