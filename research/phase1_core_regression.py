@@ -1,3 +1,4 @@
+import json
 """Fast deterministic contract checks for existing and generalized IDA metadata.
 
 The real Windows SingleFile/Playwright/Scrapy integration is a separate test.
@@ -155,3 +156,35 @@ try:
     raise AssertionError("A semantically different heading was silently accepted")
 except ValueError:pass
 print("IDA_WHITESPACE_PASS legitimate SingleFile indentation reflow accepted; changed heading rejected")
+
+
+# Test 3: a user-visible download button is a file inventory candidate,
+# not a recursive HTML page and never a discovery-stage browser download.
+from phase1.link_policy import is_resource_link,excluded_action
+from phase1.reporting import redact,issue_counts
+testroot="https://test.example/course/"
+markup="""<html><title>My Course</title><h1>Lesson 1</h1>
+    <a href="/course/lesson-two">Next lesson</a>
+    <a href="/course/video_download_link/123">Download this video</a>
+    <a href="/sign_out">Sign out</a></html>"""
+source=extract(markup,testroot)
+assets=source_assets(markup,source)
+assert len(assets)==1 and assets[0].url.endswith("/video_download_link/123")
+assert assets[0].extension_hint==".mp4" and assets[0].source_page==source.url
+assert assets[0].mime_type=="" and "Lesson 1 - Video" in plan_paths(assets)[0].name
+spider=WebsiteSpider(start=testroot,scope="https://test.example/")
+ex=spider._rules[0].link_extractor
+candidates=ex.extract_links(HtmlResponse(url=testroot,body=markup.encode(),encoding="utf-8"))
+links=spider.normalize_links(candidates)
+assert any(x.url.endswith("/lesson-two") for x in links)
+assert not any("download_link" in x.url or "sign_out" in x.url for x in links)
+assert is_resource_link(testroot+"video_download_link/123","Download this video")
+assert excluded_action("https://test.example/sign_out")
+assert not is_resource_link(testroot+"lesson-two","Read this lesson")
+report={"pages":[{"url":"https://site.test/file.mp4?X-Amz-Signature=123&token=abc"}],
+    "events":[{"error":"Downloading https://site.test/file.mp4?X-Amz-Date=1&secret=2 failed"}]}
+clean=redact(report)
+assert json.loads(json.dumps(clean))==clean
+assert "token=abc" not in json.dumps(clean) and "secret=2" not in json.dumps(clean)
+assert issue_counts(['{"status":"deferred"}','{"error":"unreachable"}'])==(1,1)
+print("IDA_ROUTING_PASS download candidate preserved, browser navigation suppressed, source/naming, valid diagnostic JSON, deferred status")
