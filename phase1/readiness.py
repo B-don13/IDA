@@ -8,34 +8,47 @@ LESSON_READY = r"""() => {
     const heading=document.querySelector('.unit h3')?.textContent?.trim();
     const parts=document.title.split(' | ').map(s=>s.trim());
     const frame=document.querySelector('#unit-iframe');
-    const unit=/type@vertical|\/unit-/.test(decodeURIComponent(location.pathname));
-    if(!unit || !heading || parts.length<4 ||
+    const unitPath=p=>/type@vertical|\/unit-/.test(decodeURIComponent(p));
+    let lessonPath=location.pathname;
+    // Some SPA section aliases resolve their canonical address before changing
+    // the browser route. Accept only a canonical lesson within that same section.
+    if(!unitPath(lessonPath) && /\/(?:first|last)\/?$/.test(lessonPath)){
+        try{
+            const c=new URL(document.querySelector('link[rel="canonical"]')?.href);
+            const section=lessonPath.replace(/\/(?:first|last)\/?$/,'');
+            if(c.origin===location.origin && c.pathname.startsWith(section+'/') && unitPath(c.pathname))lessonPath=c.pathname;
+        }catch{}
+    }
+    const notReady=()=>{window.__idaReadyKey=null;return false;};
+    if(!unitPath(lessonPath) || !heading || parts.length<4 ||
         !/^(Section\s+\d+\s*:|Exam Readiness$)/i.test(parts[1]) ||
-        !/WGU-CGP-OEX$/i.test(parts.at(-1)) || !frame) return false;
+        !/WGU-CGP-OEX$/i.test(parts.at(-1)) || !frame) return notReady();
     const scope=location.pathname.match(/^\/learning\/course\/[^/]+/)?.[0];
     const links=Array.from(document.querySelectorAll('a[href],area[href]')).map(a=>{
         try {const u=new URL(a.href,location.href); return u.origin===location.origin &&
             u.pathname.startsWith(scope+'/') ? u.pathname+u.search : '';}catch{return '';}
     }).filter(Boolean);
-    if(!links.length)return false;
+    if(!links.length)return notReady();
     // Real saved Open edX pages expose a section outline and bottom navigation.
     // Both Previous and Next must be populated anchors or disabled end controls.
     const outline=document.querySelector('#outline-sidebar-outline');
     if(outline){
         const current=Array.from(outline.querySelectorAll('a[href]')).some(a=>{
-            try{return new URL(a.href,location.href).pathname===location.pathname;}catch{return false;}
+            try{return new URL(a.href,location.href).pathname===lessonPath;}catch{return false;}
         });
-        if(!current)return false;
+        if(!current)return notReady();
+        const selected=outline.querySelector('li.bg-info-100 a[href]');
+        if(selected && new URL(selected.href,location.href).pathname!==lessonPath)return notReady();
         const nav=document.querySelector('.unit-navigation:not(.top-unit-navigation)');
-        if(!nav)return false;
+        if(!nav)return notReady();
         for(const c of ['previous-button','next-button']){
             const el=nav.querySelector('.'+c);
-            if(!el || !(el.matches('a[href]') || el.disabled || el.getAttribute('aria-disabled')==='true'))return false;
+            if(!el || !(el.matches('a[href]') || el.disabled || el.getAttribute('aria-disabled')==='true'))return notReady();
         }
-        if(frame.title && frame.title.trim()!==heading)return false;
+        if(frame.title && frame.title.trim()!==heading)return notReady();
     }
-    if(document.querySelector('[aria-busy="true"] .unit, .unit[aria-busy="true"]'))return false;
-    const key=JSON.stringify([location.pathname,document.title,heading,frame.getAttribute('src'),Array.from(new Set(links)).sort()]);
+    if(document.querySelector('[aria-busy="true"] .unit, .unit[aria-busy="true"]'))return notReady();
+    const key=JSON.stringify([lessonPath,document.title,heading,frame.getAttribute('src'),Array.from(new Set(links)).sort()]);
     const now=performance.now();
     if(window.__idaReadyKey!==key){window.__idaReadyKey=key;window.__idaReadyAt=now;return false;}
     return now-window.__idaReadyAt>=1200;

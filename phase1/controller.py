@@ -81,7 +81,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                     progress(f"Discovered {len(pages)} unique pages")
                 elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
-                elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):diagnostic({"event":"render_attempt" if prefix=="IDA_ATTEMPT" else "native_retry",**json.loads(data)})
+                elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
+                    event=json.loads(data)
+                    diagnostic({"event":"render_attempt" if prefix=="IDA_ATTEMPT" else "native_retry",**event})
+                    if prefix=="IDA_ATTEMPT":pending.append(event)
                 elif prefix=="IDA_STOP":diagnostic({"event":"worker_stop_received",**json.loads(data)})
                 elif prefix=="IDA_DONE":
                     done=True
@@ -93,9 +96,12 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
             except Exception as exc:issues.append(str(exc))
         code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
+    unresolved={}
     for issue in pending:
-        if logical_url(issue["url"]) in resolved:diagnostic({"event":"recovered_issue",**issue})
-        else:issues.append(json.dumps(issue,ensure_ascii=False))
+        key=logical_url(issue['url'])
+        if key in resolved:diagnostic({"event":"recovered_issue",**issue})
+        else:unresolved[key]=issue
+    issues.extend(json.dumps(issue,ensure_ascii=False) for issue in unresolved.values())
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code})
     return sorted(pages.values(),key=lambda p:(int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url)),issues

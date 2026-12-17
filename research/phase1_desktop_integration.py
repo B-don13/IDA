@@ -9,6 +9,7 @@ from phase1.controller import BRIDGE_ID
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=6
 fail_six=False
+transient_fault=False
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -21,6 +22,7 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in headers: self.send_header(k,v)
         self.end_headers(); self.wfile.write(body.encode())
     def do_GET(self):
+        global transient_fault
         p=urlsplit(self.path).path
         if p=="/signin":
             return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
@@ -30,11 +32,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="blue"/></svg>',"image/svg+xml")
         if "fixture_session=authorized" not in self.headers.get("Cookie",""):
             return self.send(302,"",headers=[("Location","/signin")])
+        observed_alias=None
         if p.endswith(("/first","/last")):
             for sec in range(1,4):
                 if p.rsplit("/",1)[0]==section_path(sec):
                     target=path(2*sec-1 if p.endswith("/first") else 2*sec)
-                    # SPA alias initially has a meaningful title but no lesson/links.
+                    # Model both SPA alias styles: late URL redirect and in-place
+                    # route with the actual lesson canonical address.
+                    if sec==3 and p.endswith("/first"):
+                        observed_alias=p;p=target;break
                     return self.send(200,f'<title>Course navigation</title><h1>Loading section</h1><script>setTimeout(()=>location.replace({json.dumps(target+"#unit-content")}),1600)</script>')
         if p not in EXPECTED: return self.send(404,"<h1>Missing</h1>")
         i=EXPECTED[p]; sec=(i-1)//2+1
@@ -46,12 +52,15 @@ class Handler(BaseHTTPRequestHandler):
         # at distinct times, all slower than the old 500/900ms fixed waits.
         frame=html.escape(f'<html><body><h2>Offline lesson {i}</h2><img src="{origin}/image.svg"><p>Frame content {i}</p></body></html>',quote=True)
         heading=f'Unit {i} - Actual heading'+(" changed" if i==6 and fail_six else "")
+        canonical=p
+        if i==5 and transient_fault:
+            transient_fault=False;canonical=path(6)
         title=f'Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX'
         unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
         sibling=path(i+1 if i%2 else i-1)
         navigation=f'<ol id="outline-sidebar-outline"><li><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
         return self.send(200,f'''<!doctype html><html><head><title>Course |</title>
-        <link rel="canonical" href="{origin}{p}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
+        <link rel="canonical" href="{origin}{canonical}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
         <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
         <img src="/image.svg"><script>
         setTimeout(()=>{{document.title={json.dumps(title)};document.querySelector("#unit").innerHTML={json.dumps(unit)};}},1300);
@@ -143,8 +152,12 @@ try:
         assert len(app.pages)<N, "Stop did not stop traversal"
         assert not any("did not stop cooperatively" in s for s in app.discovery_issues)
         assert any(e["event"]=="worker_stop_received" for e in app.diagnostics)
+        transient_fault=True
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
+        assert any(e["event"]=="native_retry" for e in app.diagnostics)
+        assert any(e["event"]=="recovered_issue" for e in app.diagnostics)
+        record("native_retry_recovered",True)
         expected={origin+p for p in EXPECTED}
         assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
         first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]

@@ -35,6 +35,8 @@ class ExistingBrowserMiddleware:
         retry=get_retry_request(request,spider=spider,reason=type(exception).__name__,max_retry_times=1)
         if retry is not None:
             print("IDA_RETRY "+json.dumps({"url":request.url,"error":str(exception)[:700]}),flush=True)
+        if retry is None:
+            print("IDA_ISSUE "+json.dumps({"url":request.url,"error":str(exception)[:1200]}),flush=True)
         return retry
     def render(self,request):
         # One Playwright connection per discovery, on its own subprocess-capable loop.
@@ -77,7 +79,7 @@ class ExistingBrowserMiddleware:
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
     def __init__(self,start,scope,stop_requested=None,*args,**kwargs):
-        self.start_urls=[start]
+        self.start_urls=[logical_url(start)]
         self.stop_requested=stop_requested or threading.Event()
         s=scope.rstrip("/")
         self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
