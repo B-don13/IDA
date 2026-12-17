@@ -73,7 +73,10 @@ try:
                 approval.locator("#externalCaptureApproveButton").click(timeout=12000)
                 record("permission_ui","approved by test via native extension UI on fictional data")
             else:record("permission_ui","no permission page observed")
-            controller.wait_for_function("window.receipt!==null",timeout=100000)
+            for _ in range(500):
+                if controller.evaluate("window.receipt !== null"): break
+                controller.wait_for_timeout(200)
+            assert controller.evaluate("window.receipt !== null"), "No SingleFile response in 100 seconds"
             response=controller.evaluate("window.receipt")
             if not response["ok"]:raise RuntimeError(response["error"])
             data=response["value"]; assert isinstance(data,dict) and isinstance(data.get("content"),str),str(type(data))
