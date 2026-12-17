@@ -110,3 +110,21 @@ assert content_disposition_filename('attachment; filename="../../weird.pdf"')=="
 assert candidate({**opaque,"content_disposition":"","content_type":"application/octet-stream"},source) is None
 assert candidate({**opaque,"content_type":"text/html"},source) is None
 print("IDA_ATTACHMENT_HEADERS_PASS RFC5987 filename, opaque MIME, sanitization and HTML denial")
+
+from phase1.metadata import generic_section
+ordinary=extract("""<html><head><title>My Guide</title>
+  <meta property="og:site_name" content="Developer Library"></head>
+  <body><h1>Lesson 2: Routing</h1><nav aria-label="Breadcrumb"><ol>
+  <li>Home</li><li>Protocols</li><li>Lesson 2: Routing</li></ol></nav>
+  <div class="section">An enormous block of article text must not be the section name.</div></body></html>""",
+  "https://example.org/protocols/routing")
+assert ordinary.section=="Protocols" and ordinary.site=="Developer Library",ordinary
+assert plan_paths([ordinary],folder_template="{Site}/{Section}")[0].parts[:2]==("Developer Library","Protocols")
+sem=extract('<html><head><meta property="article:section" content="Networking"></head><body><h1>Routing</h1></body></html>',
+    "https://example.org/foo")
+assert sem.section=="Networking",sem
+plain=extract('<html><title>Page</title><h1>Hi</h1><div class="section"><p>'+("long text "*200)+'</p></div></html>',
+    "https://example.org/foo")
+assert not plain.section and plan_paths([plain])[0].parent.as_posix()=="Uncategorized"
+assert render_template(ordinary,"{Site} - {Section} - {Heading}")=="Developer Library - Protocols - Lesson 2: Routing"
+print("IDA_GENERIC_SECTION_PASS semantic article section, breadcrumb grouping, site metadata and long-container exclusion")

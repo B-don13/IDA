@@ -30,6 +30,41 @@ class Page:
     mime_type: str = ""
     observed_method: str = ""
     download_name: str = ""
+    site: str = ""
+
+def generic_section(doc,heading):
+    """Discover ordinary section context from semantic metadata or breadcrumbs.
+
+    Deliberately reject a complete article/container's text as a section name.
+    """
+    fields=[
+        '//meta[@property="article:section"]/@content',
+        '//meta[@name="section"]/@content',
+        '//*[@data-section-title][1]/@data-section-title',
+        '//body/@data-section',
+        '//meta[@name="category"]/@content',
+        '//*[contains(concat(" ",normalize-space(@class)," ")," section-title ")]/text()',
+        '//*[contains(concat(" ",normalize-space(@class)," ")," section-heading ")]/text()'
+    ]
+    for expr in fields:
+        values=doc.xpath(expr)
+        for v in values[:2]:
+            label=" ".join(str(v).split())
+            if 2<=len(label)<=110:return label
+    # Structured crumbs are usually more dependable than arbitrary CSS classes.
+    navs=doc.xpath('//*[self::nav or self::ol or self::ul]['+
+        'contains(translate(@aria-label,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"breadcrumb") or '+
+        'contains(concat(" ",normalize-space(@class)," ")," breadcrumb ")]')
+    for nav in navs:
+        nodes=nav.xpath('.//li')
+        if not nodes:nodes=nav.xpath('.//a')
+        labels=[" ".join(" ".join(n.itertext()).split()) for n in nodes]
+        labels=[s for s in labels if 1<len(s)<=110]
+        if len(labels)>=2:
+            # Breadcrumbs ending at this document are page names, not sections.
+            if labels[-1].casefold()==heading.casefold():return labels[-2]
+            return labels[-1]
+    return ""
 
 def extract(content, url, selectors=None):
     doc = html.fromstring(content)
@@ -52,11 +87,12 @@ def extract(content, url, selectors=None):
         try:matches=doc.cssselect(selector)
         except Exception as exc:raise ValueError("Invalid selector for "+key+": "+str(exc)) from exc
         custom[key]=" ".join(matches[0].text_content().split())[:600] if matches else ""
-    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified,custom=custom)
+    site=(doc.xpath('string(//meta[@property="og:site_name"]/@content)').strip() or urlsplit(url).hostname or "")
+    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified,custom=custom,site=site)
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True,**fields)
     heading = h1 or heading or title
-    section = doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " section ")])').strip()
+    section = generic_section(doc,heading)
     return Page(canonical,title,heading,section,"",False,**fields)
 
 def clean(s):
@@ -72,7 +108,7 @@ def last_numbered_section(pages):
 def render_template(page,template):
     """Simple independent {Field} substitutions. Unknown fields are rejected."""
     known={"Title":page.title,"Heading":page.heading,"Section":page.section,
-           "Course":page.course,"H1":page.h1,"H2":page.h2,"H3":page.h3,
+           "Site":page.site,"Course":page.course,"H1":page.h1,"H2":page.h2,"H3":page.h3,
            "PublishedDate":page.published,"ModifiedDate":page.modified,
            "AcquisitionDate":date.today().isoformat(),
            "LinkText":page.link_text,"ResourceType":page.kind,

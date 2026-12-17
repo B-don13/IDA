@@ -69,5 +69,5 @@ def candidate(data,source):
     # an extension based on the actual response MIME when absent.
     return Page(url,name,name,source.section,source.course,source.wgu,
                 kind="media" if mime in STREAM_TYPES else "file",
-                source_page=source.url,custom=dict(source.custom),
+                source_page=source.url,custom=dict(source.custom),site=source.site,
                 mime_type=mime,observed_method="playwright_response",download_name=download_name)

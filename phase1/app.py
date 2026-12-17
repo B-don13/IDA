@@ -141,7 +141,7 @@ class App:
         name=simpledialog.askstring("Metadata rules",summary+"\n\nField name (CamelCase, e.g. ModuleName):",parent=self.root)
         if not name:return
         if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",name):messagebox.showerror("Metadata","Use a CamelCase field name, letters/numbers only.");return
-        if name in ("Title","Heading","Section","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
+        if name in ("Title","Heading","Section","Site","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
             messagebox.showerror("Metadata","This name is reserved for a built-in field.");return
         selector=simpledialog.askstring("Metadata CSS selector","CSS selector for "+name+" (leave blank to remove field):",initialvalue=self.custom_selectors.get(name,""),parent=self.root)
         if selector is None:return
@@ -171,7 +171,7 @@ class App:
         self.status.set(f"Created {{{name}}}; insert it in a filename/folder template and rediscover.")
     def show_template_help(self):
         custom=", ".join("{"+name+"}" for name in self.custom_selectors) or "(none)"
-        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nYour custom fields: "+custom+"\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
+        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Site}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nYour custom fields: "+custom+"\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
     def crawl_settings(self):
         try:
             max_pages=int(self.max_pages.get().strip())

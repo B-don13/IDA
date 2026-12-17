@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.12.0-alpha.1
+# IDA Phase 1 — Windows 0.13.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -44,3 +44,6 @@ Use **Crawl limits…** in the desktop interface to configure maximum visited pa
 
 ## Native network download headers
 IDA also detects ordinary requested download attachments through the native Playwright response events. This includes extensionless URLs carrying Content-Disposition filename/filename* metadata and application/octet-stream responses. Python's standard email MIME parser decodes and sanitizes names; Requests saves exact original bytes, with existing receipt verification. HTML login pages are excluded. Only actually observed network responses are inventoried; IDA does not click unrelated links or bypass authentication.
+
+## Generic site hierarchy
+IDA derives ordinary website section groupings from explicit semantic article/category metadata, data-section attributes and common breadcrumb navigation. It avoids treating the full text of a generic `.section` container as a folder name. `{Site}` is available for grouping files by the current page's `og:site_name` (falling back to hostname), and resource files inherit their parent page's site identity. Unknown sections remain `Uncategorized`; website presets and custom selectors allow overrides without hardcoded website/course fixes.
