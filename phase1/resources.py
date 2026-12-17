@@ -18,11 +18,12 @@ ATTRS=(("a[@href]","href"),("embed[@src]","src"),("object[@data]","data"),
        ("iframe[@src]","src"),("source[@src]","src"),("track[@src]","src"),
        ("video[@src]","src"),("audio[@src]","src"))
 
-def extract_candidates(content,source):
+def extract_candidates(content,source,include_images=False):
     """Return unique, explicitly recognizable file references, not all page links."""
     tree=html.fromstring(content)
     result={}
-    for selector,attr in ATTRS:
+    selectors=ATTRS+((("img[@src]","src"),) if include_images else ())
+    for selector,attr in selectors:
         for node in tree.xpath("//"+selector):
             raw=unescape(node.get(attr,"")).strip()
             if not raw or raw.startswith(("data:","blob:","javascript:","#")):continue

@@ -59,7 +59,8 @@ class ExistingBrowserMiddleware:
         def on_response(response):
             try:
                 kind=response.request.resource_type
-                if kind not in ("media","xhr","fetch","texttrack","other","document"):return
+                if kind=="image" and not getattr(self,"include_images",False):return
+                if kind not in ("media","xhr","fetch","texttrack","other","document","image"):return
                 content_type=response.headers.get("content-type","")
                 disposition=response.headers.get("content-disposition","")
                 if not content_type and not disposition:return
@@ -100,10 +101,11 @@ class ExistingBrowserMiddleware:
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
-    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,*args,**kwargs):
+    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,include_images=False,*args,**kwargs):
         self.start_urls=[logical_url(url) for url in (seeds or [start])]
         self.known=set(logical_url(url) for url in (known or []))
         self.stop_requested=stop_requested or threading.Event()
+        self.include_images=bool(include_images)
         # Native Scrapy LinkExtractor deny expressions for owner-supplied literal terms.
         self.exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
         s=scope.rstrip("/")
@@ -121,7 +123,7 @@ class WebsiteSpider(CrawlSpider):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");p.add_argument("--exclude-file");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");p.add_argument("--exclude-file");p.add_argument("--include-images",action="store_true");args=p.parse_args()
     # Each invocation uses a fresh Scrapy process and native queue.
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
@@ -151,6 +153,6 @@ def main():
     seeds=json.loads(open(args.seed_file,encoding="utf-8").read()) if args.seed_file else None
     known=json.loads(open(args.known_file,encoding="utf-8").read()) if args.known_file else None
     excluded=json.loads(open(args.exclude_file,encoding="utf-8").read()) if args.exclude_file else None
-    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded)
+    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images)
     process.start()
 if __name__=="__main__":main()

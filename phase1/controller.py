@@ -38,7 +38,7 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     if not (1 <= int(max_pages) <= 100000):raise ValueError("Maximum pages must be between 1 and 100,000")
     if not (0 <= int(max_depth) <= 500):raise ValueError("Depth must be between 0 and 500 (0 = unlimited)")
@@ -52,6 +52,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     elif os.environ.get("IDA_TEST_FROZEN_WORKER"):worker=[os.environ["IDA_TEST_FROZEN_WORKER"],"--scrapy-worker"]
     else:worker=[sys.executable,"-m","phase1.scrapy_discovery"]
     args=[*worker,start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
+    if include_images:args.append("--include-images")
     pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set();started=time.monotonic()
     observed=[];sources={}
     with tempfile.TemporaryDirectory(prefix="ida-discovery-") as workdir:
@@ -109,7 +110,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         else:
                             pages[p.url]=p
                             diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
-                        for resource in extract_candidates(r["html"],p):
+                        for resource in extract_candidates(r["html"],p,include_images=include_images):
                             if any(s.casefold() in resource.url.casefold() for s in exclude_terms):continue
                             if resource.url not in pages:
                                 pages[resource.url]=resource
@@ -143,7 +144,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         parent=sources.get(logical_url(item["page_url"]))
         if parent is None:continue
         resource=observed_candidate(item,parent)
-        if resource is None or any(s.casefold() in resource.url.casefold() for s in exclude_terms):continue
+        if resource is None or (resource.mime_type.startswith("image/") and not include_images) or any(s.casefold() in resource.url.casefold() for s in exclude_terms):continue
         current=pages.get(resource.url)
         if current is None:
             pages[resource.url]=resource

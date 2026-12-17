@@ -9,6 +9,9 @@ from email.message import Message
 from .metadata import Page
 
 MIME_SUFFIX={
+    "image/png":".png","image/jpeg":".jpg","image/gif":".gif",
+    "image/svg+xml":".svg","image/webp":".webp","image/avif":".avif",
+    "image/bmp":".bmp","image/tiff":".tiff","image/x-icon":".ico",
     "application/pdf":".pdf",
     "application/zip":".zip",
     "application/epub+zip":".epub",

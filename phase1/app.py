@@ -21,6 +21,7 @@ class App:
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
         self.max_pages=tk.StringVar(value="1000");self.max_depth=tk.StringVar(value="50");self.exclude_terms=tk.StringVar()
+        self.include_images=tk.BooleanVar(value=False)
         self.custom_selectors={};self.preset_name=tk.StringVar()
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
         style=ttk.Style(root)
@@ -72,6 +73,8 @@ class App:
         self.group_box.pack(side="left",padx=5)
         ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
+        self.image_check=ttk.Checkbutton(options,text="Individual images",variable=self.include_images)
+        self.image_check.pack(side="right",padx=5)
         self.retry_discover_btn=ttk.Button(actions,text="Retry discovery failures",command=lambda:self.start_discover(True));self.retry_discover_btn.pack(side="left",padx=4)
         ttk.Button(actions,text="Resume inventory…",command=self.load_session).pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
@@ -94,6 +97,7 @@ class App:
         self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
         self.max_pages.trace_add("write",self.inputs_changed);self.max_depth.trace_add("write",self.inputs_changed)
         self.exclude_terms.trace_add("write",self.inputs_changed)
+        self.include_images.trace_add("write",self.inputs_changed)
         self.name_template.trace_add("write",self.naming_changed);self.folder_template.trace_add("write",self.naming_changed)
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.root.after(100,self.poll);self.refresh()
@@ -113,7 +117,8 @@ class App:
             save_preset(name,{"name_mode":self.name_mode.get(),"section_folders":self.section_folders.get(),
                 "file_template":self.name_template.get(),"folder_template":self.folder_template.get(),
                 "custom_selectors":self.custom_selectors,"max_pages":self.max_pages.get(),
-                "max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get()})
+                "max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),
+                "include_images":self.include_images.get()})
             self.preset_name.set(name);self.reload_presets();self.status.set("Saved website preset: "+name)
         except (OSError,ValueError) as exc:messagebox.showerror("Preset",str(exc))
     def load_preset(self):
@@ -130,6 +135,7 @@ class App:
         self.max_pages.set(str(cfg.get("max_pages","1000")))
         self.max_depth.set(str(cfg.get("max_depth","50")))
         self.exclude_terms.set(str(cfg.get("exclude_terms","")))
+        self.include_images.set(bool(cfg.get("include_images",False)))
         self.invalidate_metadata()
         self.status.set("Loaded preset "+name+"; discover pages to apply metadata selectors.")
     def invalidate_metadata(self):
@@ -230,14 +236,14 @@ class App:
         url=self.url.get().strip()
         try:scope=self.scope.get().strip() or default_scope(url)
         except ValueError:scope=""
-        return (url,scope,self.max_pages.get().strip(),self.max_depth.get().strip(),self.exclude_terms.get().strip())
+        return (url,scope,self.max_pages.get().strip(),self.max_depth.get().strip(),self.exclude_terms.get().strip(),self.include_images.get())
     def inputs_changed(self,*args):
         if self.pages:
             if self.inventory_key!=self.input_key():self.status.set("Address, scope or crawl limits changed. Discover again before acquisition.")
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
-        return {"version":__version__,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -254,7 +260,7 @@ class App:
               "scope_resolved":self.inventory_key[1],"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
               "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,
-              "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"issues":self.discovery_issues,
+              "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
         try:store_session(folder,data)
@@ -277,6 +283,7 @@ class App:
         self.max_pages.set(str(data.get("max_pages","1000")))
         self.max_depth.set(str(data.get("max_depth","50")))
         self.exclude_terms.set(str(data.get("exclude_terms","")))
+        self.include_images.set(bool(data.get("include_images",False)))
         self.inventory_key=self.input_key()
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
@@ -342,6 +349,7 @@ class App:
         self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
         self.crawl_btn.state(["disabled"] if self.active else ["!disabled"])
+        self.image_check.state(["disabled"] if self.active else ["!disabled"])
     def launch(self,work):
         self.active=True;self.stop_event.clear();self.refresh()
         def run():
@@ -375,13 +383,13 @@ class App:
                 def record(d):
                     if d.get("event")=="accepted_request":accepted.add(logical_url(d["requested_url"]))
                     self.events.put(("diagnostic",d))
-                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded)
+                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=self.include_images.get())
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
         self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key()
         def work():
-            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded)
+            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=self.include_images.get())
             self.events.put(("discovered",pages,issues))
         self.launch(work)
     def apply_recovery(self,new_pages,new_issues,accepted):
