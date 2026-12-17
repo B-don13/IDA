@@ -2,7 +2,7 @@ name: IDA external public site integration qualification
 on:
   push:
     branches: [research/external-public-qualification]
-    paths: ['research/phase1_desktop_integration.py',
+    paths: ['research/phase1_desktop_integration.py','phase1/**',
             '.github/workflows/ida-external-public.yml']
 permissions:
   contents: read
