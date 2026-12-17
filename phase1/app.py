@@ -1,0 +1,141 @@
+"""IDA desktop controller. Discovery and HTML capture are external engines."""
+import queue, threading, tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from pathlib import Path
+from .controller import browser_endpoint,default_scope,discover,capture
+from .metadata import plan_paths
+
+class App:
+    def __init__(self,root):
+        self.root=root;root.title("IDA — Website acquisition");root.geometry("1120x670");root.minsize(840,540)
+        self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
+        self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
+        self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
+        self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
+        self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
+        style=ttk.Style(root)
+        try:style.theme_use("clam")
+        except tk.TclError:pass
+        style.configure("TFrame",background="#eef2f7")
+        style.configure("TLabel",background="#eef2f7",foreground="#17253a",font=("Segoe UI",10))
+        style.configure("Heading.TLabel",font=("Segoe UI",19,"bold"))
+        style.configure("Treeview",rowheight=28,font=("Segoe UI",10))
+        style.configure("Treeview.Heading",font=("Segoe UI",10,"bold"))
+        style.configure("Primary.TButton",font=("Segoe UI",10,"bold"))
+        body=ttk.Frame(root,padding=18);body.pack(fill="both",expand=True)
+        ttk.Label(body,text="Information Discovery & Acquisition",style="Heading.TLabel").pack(anchor="w",pady=(0,12))
+        form=ttk.Frame(body);form.pack(fill="x");form.columnconfigure(1,weight=1)
+        ttk.Label(form,text="Website address").grid(row=0,column=0,sticky="w",pady=4)
+        self.url_entry=ttk.Entry(form,textvariable=self.url);self.url_entry.grid(row=0,column=1,sticky="ew",padx=8)
+        self.discover_btn=ttk.Button(form,text="Discover pages",style="Primary.TButton",command=self.start_discover);self.discover_btn.grid(row=0,column=2,sticky="ew")
+        ttk.Label(form,text="Scope (optional)").grid(row=1,column=0,sticky="w",pady=4)
+        ttk.Entry(form,textvariable=self.scope).grid(row=1,column=1,sticky="ew",padx=8)
+        ttk.Button(form,text="Use website scope",command=lambda:self.set_scope()).grid(row=1,column=2,sticky="ew")
+        ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
+        ttk.Entry(form,textvariable=self.destination).grid(row=2,column=1,sticky="ew",padx=8)
+        ttk.Button(form,text="Browse…",command=self.choose_dir).grid(row=2,column=2,sticky="ew")
+        options=ttk.Frame(body);options.pack(fill="x",pady=12)
+        ttk.Label(options,text="File name:").pack(side="left")
+        name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
+        ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh).pack(side="left",padx=8)
+        ttk.Button(options,text="Select all",command=lambda:self.select(True)).pack(side="right")
+        ttk.Button(options,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
+        grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
+        self.tree=ttk.Treeview(grid,columns=("selected","heading","path","status"),show="headings",selectmode="none")
+        for col,label,width in [("selected","Save",55),("heading","Page",310),("path","Output file (preview)",445),("status","Status",160)]:
+            self.tree.heading(col,text=label);self.tree.column(col,width=width,stretch=col in ("heading","path"))
+        v=ttk.Scrollbar(grid,orient="vertical",command=self.tree.yview);self.tree.configure(yscrollcommand=v.set)
+        self.tree.pack(side="left",fill="both",expand=True);v.pack(side="right",fill="y")
+        self.tree.bind("<Button-1>",self.toggle)
+        self.tree.bind("<Double-1>",self.detail)
+        self.row_status={}
+        footer=ttk.Frame(body);footer.pack(fill="x",pady=(12,0))
+        self.acquire_btn=ttk.Button(footer,text="Acquire selected",style="Primary.TButton",command=self.start_capture);self.acquire_btn.pack(side="right")
+        self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
+        self.stop_btn=ttk.Button(footer,text="Stop",command=self.stop_event.set);self.stop_btn.pack(side="right",padx=6)
+        ttk.Label(footer,textvariable=self.status,wraplength=650).pack(side="left",fill="x",expand=True)
+        self.root.after(100,self.poll);self.refresh()
+    def set_scope(self):
+        try:self.scope.set(default_scope(self.url.get().strip()))
+        except ValueError as e:messagebox.showerror("Address",str(e))
+    def choose_dir(self):
+        p=filedialog.askdirectory(initialdir=self.destination.get())
+        if p:self.destination.set(p)
+    def select(self,yes):
+        if self.active:return
+        self.selected=set(range(len(self.pages))) if yes else set();self.refresh()
+    def toggle(self,e):
+        if self.active:return
+        i=self.tree.identify_row(e.y)
+        if i:
+            index=int(i)
+            if index in self.selected:self.selected.remove(index)
+            else:self.selected.add(index)
+            self.refresh()
+    def detail(self,e):
+        i=self.tree.identify_row(e.y)
+        if i:
+            index=int(i)
+            messagebox.showinfo("Page details",self.pages[index].url+"\n\n"+self.row_status.get(index,"Ready"))
+    def refresh(self):
+        self.paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        self.tree.delete(*self.tree.get_children())
+        for i,(p,path) in enumerate(zip(self.pages,self.paths)):
+            self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",p.heading or p.title,str(path),self.row_status.get(i,"Ready")))
+        self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
+        self.acquire_btn.state(["!disabled"] if not self.active and self.selected-self.done else ["disabled"])
+        self.retry_btn.state(["!disabled"] if not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
+        self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
+    def launch(self,work):
+        self.active=True;self.stop_event.clear();self.refresh()
+        def run():
+            try:work()
+            except Exception as e:self.events.put(("error",str(e)))
+            finally:self.events.put(("finished",))
+        threading.Thread(target=run,daemon=True).start()
+    def start_discover(self):
+        if self.active:return
+        try:
+            url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
+            self.scope.set(scope);ep=self.endpoint_override or browser_endpoint()
+        except Exception as e:self.status.set(str(e));return
+        self.status.set("Discovering through Crawl4AI…");self.pages=[];self.done=set();self.selected=set();self.row_status={}
+        def work():
+            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set)
+            self.events.put(("discovered",pages,issues))
+        self.launch(work)
+    def start_capture(self,retry=False):
+        if self.active:return
+        try:ep=self.endpoint_override or browser_endpoint()
+        except Exception as e:self.status.set(str(e));return
+        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
+        if not ids:return
+        folder=self.destination.get().strip()
+        if not folder:self.status.set("Choose a destination folder.");return
+        pages=[self.pages[i] for i in ids];paths=[self.paths[i] for i in ids]
+        self.status.set(f"Acquiring {len(ids)} selected pages…")
+        def work():
+            r=capture(pages,paths,folder,ep,lambda i,s:self.events.put(("row",ids[i],s)),self.stop_event.is_set,sf_id=getattr(self,"sf_id_override",None) or "mpiodijhokgodhhofbcjdecpffjipkle")
+            self.events.put(("captured",ids,r))
+        self.launch(work)
+    def poll(self):
+        try:
+            while True:
+                e=self.events.get_nowait();kind=e[0]
+                if kind=="status":self.status.set(e[1])
+                elif kind=="discovered":
+                    self.pages=e[1];self.selected=set(range(len(self.pages)))
+                    self.status.set(f"{len(self.pages)} pages found"+(f"; {len(e[2])} skipped or unavailable" if e[2] else "")+(". Stopped." if self.stop_event.is_set() else ". Review and select pages."))
+                    self.refresh()
+                elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
+                elif kind=="captured":
+                    for i,(ok,msg) in e[2].items():
+                        if ok:self.done.add(e[1][i])
+                    ok=sum(v[0] for v in e[2].values());self.status.set(f"{ok} saved; {len(e[2])-ok} failed; {len(e[1])-len(e[2])} not attempted.")
+                elif kind=="error":self.status.set(e[1])
+                elif kind=="finished":self.active=False;self.refresh()
+        except queue.Empty:pass
+        self.root.after(100,self.poll)
+
+if __name__=="__main__":
+    root=tk.Tk();App(root);root.mainloop()
