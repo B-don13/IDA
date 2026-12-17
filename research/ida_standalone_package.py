@@ -10,6 +10,8 @@ def run(*args):
     if r.returncode:raise RuntimeError((r.stdout+"\n"+r.stderr)[-2400:])
     return r.stdout
 assert "IDA_STANDALONE_SMOKE_PASS" in run("--smoke")
+report=Path(os.environ["RUNNER_TEMP"])/"phase1-ui-evidence"/"report.json"
+assert report.exists() and "PASS" in json.loads(report.read_text(encoding="utf8"))["result"]
 help_output=run("--scrapy-worker","--help")
 assert "max-depth" in help_output and "scope" in help_output
 shutil.copytree("phase1/bridge",root/"Chrome Connector")
