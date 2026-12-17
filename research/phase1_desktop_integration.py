@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,'''<html><title>Public Resource Index</title>
               <h1>Public Resource Index</h1>
               <a href="/public/part2">Public second page</a>
-              <a href="/public/facts.pdf">Public facts PDF</a>
+              <a href="/public/facts.pdf">Public facts PDF</a><a href="/public/large.bin" download>Large original</a>
               <audio><source src="/public/hls/index.m3u8"></audio>
               <video src="/public/lesson.mp4"></video>
               <track src="/public/captions.vtt" kind="captions" srclang="en">
@@ -48,6 +48,18 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/public/part2":
             return self.send(200,'<html><title>Part Two</title><h1>Another public document</h1><p>Independent generic site content.</p></html>')
         if p=="/public/facts.pdf":return self.send(200,PDF_BYTES,"application/pdf")
+        if p=="/public/large.bin":
+            size=70*1024*1024
+            self.send_response(200);self.send_header("Content-Type","application/octet-stream")
+            self.send_header("Content-Length",str(size));self.end_headers()
+            block=b"IDA-native-streaming"*32768
+            left=size
+            try:
+                while left:
+                    data=block[:min(left,len(block))]
+                    self.wfile.write(data);left-=len(data)
+            except (BrokenPipeError,ConnectionResetError):pass
+            return
         if p=="/public/opaque-document":return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/captions.vtt":return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic caption.\n","text/vtt")
         if p=="/public/lesson.mp4":return self.send(200,(ROOT/"media-fixture"/"lesson.mp4").read_bytes(),"video/mp4")
@@ -337,12 +349,14 @@ try:
         app.url.set(origin+"/public/index");app.scope.set(origin+"/public/")
         app.destination.set(str(ROOT/"public_outputs"));root.update()
         app.discover_btn.invoke();pump(120)
-        assert len(app.pages)==7 and {p.kind for p in app.pages}=={"html","file","media"}
+        assert len(app.pages)==8 and {p.kind for p in app.pages}=={"html","file","media"}
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         app.acquire_btn.invoke();pump(120)
-        assert len(app.done)==7
+        assert len(app.done)==8
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
+        large=list((ROOT/"public_outputs").rglob("*.bin"))
+        assert len(large)==1 and large[0].stat().st_size==70*1024*1024
         pdf=list((ROOT/"public_outputs").rglob("*.pdf"))
         assert len(pdf)==2 and all(x.read_bytes()==PDF_BYTES.encode("utf-8") for x in pdf)
         assert any(x.name=="opaque-document.pdf" for x in pdf)
@@ -358,7 +372,7 @@ try:
         assert any(x["video"] for x in inspected)
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
-        record("public_website",{"discovered":7,"html":2,"files":4,"media":1,"caption":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
+        record("public_website",{"discovered":8,"html":2,"files":5,"media":1,"caption":True,"streamed_large":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
         # The PDF adapter must run independently of an installed SingleFile bridge.
         # The source/extension metadata comes from native Playwright observations.
         import phase1.controller as app_controller
