@@ -2,12 +2,14 @@
 import queue, threading, tkinter as tk, json, re
 from dataclasses import asdict
 from . import __version__
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
 from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
-from .metadata import plan_paths
+from .metadata import plan_paths, render_template
+from .picker import choose_element
+from .presets import read_presets,save_preset,default_path as presets_path
 
 class App:
     def __init__(self,root):
@@ -18,6 +20,7 @@ class App:
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
+        self.custom_selectors={};self.preset_name=tk.StringVar()
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
         style=ttk.Style(root)
         try:style.theme_use("clam")
@@ -50,6 +53,16 @@ class App:
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
         self.section_check=ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh);self.section_check.pack(side="left",padx=8)
         self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn,self.filename_entry,self.folder_entry]
+        settings=ttk.Frame(body);settings.pack(fill="x",pady=(0,7))
+        ttk.Label(settings,text="Website settings:").pack(side="left")
+        self.preset_box=ttk.Combobox(settings,textvariable=self.preset_name,width=20)
+        self.preset_box.pack(side="left",padx=5)
+        ttk.Button(settings,text="Load preset",command=self.load_preset).pack(side="left",padx=4)
+        ttk.Button(settings,text="Save preset",command=self.save_preset).pack(side="left",padx=4)
+        self.pick_btn=ttk.Button(settings,text="Pick metadata from page",command=self.pick_field)
+        self.pick_btn.pack(side="right",padx=4)
+        ttk.Button(settings,text="Edit metadata rules",command=self.edit_field).pack(side="right",padx=4)
+        self.reload_presets()
         actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
         ttk.Button(actions,text="Select all",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
@@ -85,8 +98,72 @@ class App:
         # prevent a deliberate owner change to filename/folder rules.
         if self.locked_paths is not None and not self.done:self.locked_paths=None
         self.refresh()
+    def reload_presets(self):
+        try:self.preset_box.configure(values=sorted(read_presets()))
+        except (OSError,ValueError) as exc:self.operation_errors.append("Presets: "+str(exc))
+    def save_preset(self):
+        if self.active:return
+        name=self.preset_name.get().strip() or simpledialog.askstring("Save preset","Preset name:",parent=self.root)
+        if not name:return
+        try:
+            save_preset(name,{"name_mode":self.name_mode.get(),"section_folders":self.section_folders.get(),
+                "file_template":self.name_template.get(),"folder_template":self.folder_template.get(),
+                "custom_selectors":self.custom_selectors})
+            self.preset_name.set(name);self.reload_presets();self.status.set("Saved website preset: "+name)
+        except (OSError,ValueError) as exc:messagebox.showerror("Preset",str(exc))
+    def load_preset(self):
+        if self.active or self.done:return
+        name=self.preset_name.get().strip()
+        try:cfg=read_presets().get(name)
+        except (OSError,ValueError) as exc:messagebox.showerror("Preset",str(exc));return
+        if not cfg:messagebox.showinfo("Preset","Choose an existing preset.");return
+        self.name_mode.set(cfg.get("name_mode","Heading"))
+        self.section_folders.set(cfg.get("section_folders",True))
+        self.name_template.set(cfg.get("file_template",""))
+        self.folder_template.set(cfg.get("folder_template",""))
+        self.custom_selectors=dict(cfg.get("custom_selectors",{}))
+        self.invalidate_metadata()
+        self.status.set("Loaded preset "+name+"; discover pages to apply metadata selectors.")
+    def invalidate_metadata(self):
+        if self.pages:self.inventory_key=None
+        self.refresh()
+    def edit_field(self):
+        if self.active or self.done:return
+        summary="Configured: "+(", ".join(f"{k} = {v}" for k,v in self.custom_selectors.items()) or "none")
+        name=simpledialog.askstring("Metadata rules",summary+"\n\nField name (CamelCase, e.g. ModuleName):",parent=self.root)
+        if not name:return
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",name):messagebox.showerror("Metadata","Use a CamelCase field name, letters/numbers only.");return
+        if name in ("Title","Heading","Section","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
+            messagebox.showerror("Metadata","This name is reserved for a built-in field.");return
+        selector=simpledialog.askstring("Metadata CSS selector","CSS selector for "+name+" (leave blank to remove field):",initialvalue=self.custom_selectors.get(name,""),parent=self.root)
+        if selector is None:return
+        if selector.strip():self.custom_selectors[name]=selector.strip()
+        else:self.custom_selectors.pop(name,None)
+        self.invalidate_metadata();self.status.set("Metadata rules updated; rediscover before acquisition.")
+    def pick_field(self):
+        if self.active or self.done:return
+        url=self.url.get().strip()
+        if not url:self.status.set("Enter a website address before picking a field.");return
+        try:endpoint=self.endpoint_override or browser_endpoint()
+        except Exception as exc:self.status.set(str(exc));return
+        self.status.set("Chrome: hover and click the desired heading/text; Escape cancels.")
+        def work():
+            choice=choose_element(url,endpoint)
+            self.events.put(("metadata_picked",choice))
+        self.launch(work)
+    def apply_picked_field(self,choice):
+        if not choice or choice.get("cancelled"):self.status.set("Metadata selection cancelled.");return
+        name=simpledialog.askstring("Name metadata field",f"Selected text: {choice.get('sample','')}\nCSS: {choice.get('selector','')}\n\nName this field (e.g. Topic):",parent=self.root)
+        if not name:return
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",name):messagebox.showerror("Metadata","Use a CamelCase field name.");return
+        if name in ("Title","Heading","Section","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
+            messagebox.showerror("Metadata","Reserved field name.");return
+        self.custom_selectors[name]=choice["selector"]
+        self.invalidate_metadata()
+        self.status.set(f"Created {{{name}}}; insert it in a filename/folder template and rediscover.")
     def show_template_help(self):
-        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
+        custom=", ".join("{"+name+"}" for name in self.custom_selectors) or "(none)"
+        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nYour custom fields: "+custom+"\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
     def close_window(self):
         if self.active:
             self.request_stop()
@@ -108,7 +185,7 @@ class App:
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
-        return {"version":__version__,"address":self.url.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"address":self.url.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -124,7 +201,7 @@ class App:
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
               "scope_resolved":self.inventory_key[1],"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
-              "folder_template":self.folder_template.get(),"issues":self.discovery_issues,
+              "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"issues":self.discovery_issues,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
         try:store_session(folder,data)
@@ -143,6 +220,7 @@ class App:
         self.section_folders.set(data.get("section_folders",True))
         self.name_template.set(data.get("file_template",""))
         self.folder_template.set(data.get("folder_template",""))
+        self.custom_selectors=dict(data.get("custom_selectors",{}))
         self.inventory_key=(self.url.get().strip(),data["scope_resolved"])
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
@@ -201,6 +279,7 @@ class App:
         for widget in (self.url_entry,self.scope_entry,self.auto_btn):widget.state(["disabled"] if self.active else ["!disabled"])
         for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
         self.retry_discover_btn.state(["!disabled"] if fresh and not self.active and self.failure_seeds() else ["disabled"])
+        self.pick_btn.state(["disabled"] if self.active or self.done else ["!disabled"])
         self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
     def launch(self,work):
@@ -235,13 +314,13 @@ class App:
                 def record(d):
                     if d.get("event")=="accepted_request":accepted.add(logical_url(d["requested_url"]))
                     self.events.put(("diagnostic",d))
-                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known)
+                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors))
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
         self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=(url,scope)
         def work():
-            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)))
+            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors))
             self.events.put(("discovered",pages,issues))
         self.launch(work)
     def apply_recovery(self,new_pages,new_issues,accepted):
@@ -303,6 +382,7 @@ class App:
                     failures=sum(v.startswith("Failed") for v in self.row_status.values())
                     self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
                     self.save_session()
+                elif kind=="metadata_picked":self.apply_picked_field(e[1])
                 elif kind=="diagnostic":self.diagnostics.append(e[1])
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()

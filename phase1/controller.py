@@ -35,7 +35,7 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     if seeds is not None:
         if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
@@ -74,7 +74,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                 try:
                     if prefix=="IDA_PAGE":
                         r=json.loads(data)
-                        p=extract(r["html"],r["url"])
+                        p=extract(r["html"],r["url"],selectors)
                         d=html.fromstring(r["html"])
                         if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                             raise ValueError("Unavailable or unsuitable rendered page")

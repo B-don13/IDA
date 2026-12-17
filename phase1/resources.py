@@ -40,5 +40,5 @@ def extract_candidates(content,source):
             name=" ".join(str(name).split())[:150]
             kind="media" if extension in STREAMS else "file"
             result.setdefault(url,Page(url,name,name,source.section,source.course,
-                                       source.wgu,kind=kind,source_page=source.url,link_text=name))
+                                       source.wgu,kind=kind,source_page=source.url,link_text=name,custom=dict(source.custom)))
     return list(result.values())

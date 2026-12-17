@@ -7,6 +7,7 @@ import imageio_ffmpeg
 from phase1.app import App
 from phase1.controller import BRIDGE_ID
 from phase1.session import NAME as SESSION_NAME
+from phase1.picker import PICK_SCRIPT
 # Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=8
@@ -202,11 +203,14 @@ try:
         record("targeted_discovery_recovery",{"count":len(app.pages),"retained":len(unchanged),"issues":len(app.discovery_issues)})
         first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
         record("first_full_discovery",first_inventory)
-        app.name_template.set("{Title} - {Heading}")
+        app.custom_selectors={"Topic":".unit h3"}
+        app.name_template.set("{Topic} - {Heading}")
         app.folder_template.set("{Course}/{Section}")
         assert len(app.paths)==TOTAL and all("Fictional Course" in str(path) for path in app.paths)
+        selected=app.pages[0]
+        assert selected.custom=={}  # Config update requires a new discovery, not stale metadata.
         record("compound_template_preview",str(app.paths[0]))
-        app.name_template.set("");app.folder_template.set("");root.update()
+        app.name_template.set("");app.folder_template.set("");app.custom_selectors={};root.update()
         assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
         app.scope.set(origin+section_path(2)+"/")
         root.update()
@@ -266,6 +270,13 @@ try:
         offline.close();record("offline",checks)
         assert all(x["image"] and x["css"]=="rgb(12, 34, 56)" and x["frame"].startswith("Offline lesson") for x in checks)
         page=ctx.new_page();page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
+        page.locator(".unit h3").wait_for(timeout=10000)
+        page.evaluate(PICK_SCRIPT)
+        page.locator(".unit h3").click(force=True)
+        picked=page.evaluate("window.__idaPicked")
+        assert picked and not picked.get("cancelled") and "Unit 3 - Actual heading" in picked["sample"]
+        assert page.locator(picked["selector"]).first.inner_text()=="Unit 3 - Actual heading"
+        record("visual_selector",{"functional":True,"selector":picked["selector"],"sample":picked["sample"]})
         page.close();b.close()
         assert proc.poll() is None
         root.update_idletasks()

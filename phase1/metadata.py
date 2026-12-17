@@ -2,7 +2,7 @@
 
 No link traversal, browser control, or capture implementation.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from datetime import date
 import re
@@ -26,8 +26,9 @@ class Page:
     published: str = ""
     modified: str = ""
     link_text: str = ""
+    custom: dict = field(default_factory=dict)
 
-def extract(content, url):
+def extract(content, url, selectors=None):
     doc = html.fromstring(content)
     title = doc.xpath("string(//title)").strip()
     part = [x.strip() for x in title.split(" | ")]
@@ -42,7 +43,13 @@ def extract(content, url):
                doc.xpath('string(//meta[@name="date"]/@content)') or
                doc.xpath('string(//time[@datetime]/@datetime)')).strip()
     modified=doc.xpath('string(//meta[@property="article:modified_time"]/@content)').strip()
-    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified)
+    custom={}
+    for key,selector in (selectors or {}).items():
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",key):raise ValueError("Invalid custom metadata name: "+key)
+        try:matches=doc.cssselect(selector)
+        except Exception as exc:raise ValueError("Invalid selector for "+key+": "+str(exc)) from exc
+        custom[key]=" ".join(matches[0].text_content().split())[:600] if matches else ""
+    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified,custom=custom)
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True,**fields)
     heading = h1 or heading or title
@@ -67,6 +74,7 @@ def render_template(page,template):
            "AcquisitionDate":date.today().isoformat(),
            "LinkText":page.link_text,"ResourceType":page.kind,
            "SourcePage":page.source_page}
+    known.update(page.custom)
     def field(m):
         key=m[1]
         if key not in known:raise ValueError("Unknown metadata field: "+key)

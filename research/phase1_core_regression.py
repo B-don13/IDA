@@ -6,6 +6,7 @@ from phase1.metadata import Page, extract, plan_paths,render_template
 from phase1.identity import logical_url
 from phase1.controller import inside
 from phase1.session import store,restore,NAME as SESSION_NAME
+from phase1.presets import save_preset,read_presets
 
 base="https://apps.cgp-oex.wgu.edu/learning/course/course-v1:WGUx+OEX0467+v02/"
 lesson=base+"block-v1:WGUx+OEX0467+v02+type@sequential+block@a/block-v1:WGUx+OEX0467+v02+type@vertical+block@b"
@@ -56,3 +57,15 @@ with TemporaryDirectory() as d:
     data,rows=restore(path)
     assert len(rows)==1 and not rows[0][3]  # A stale label never proves bytes exist.
 print("IDA_SESSION_PASS read/write and verified-output-only resume")
+
+with TemporaryDirectory() as d:
+    config=Path(d)/"presets.json"
+    save_preset("My reusable profile",{"name_mode":"Heading","section_folders":True,"file_template":"{Topic} - {Heading}","folder_template":"{Course}/{Section}","custom_selectors":{"Topic":".unit h3"}},config)
+    assert read_presets(config)["My reusable profile"]["custom_selectors"]=={"Topic":".unit h3"}
+    selected=extract(fixture(lesson,"Course Introduction","A sample lesson"),lesson,{"Topic":".unit h3"})
+    assert selected.custom["Topic"]=="A sample lesson"
+    named=plan_paths([selected],filename_template="{Topic} - {Heading}",folder_template="{Course}/{Section}")
+    assert named[0].parts[0]=="Fictional Course" and "A sample lesson" in named[0].name
+    none=extract(fixture(lesson,"Course Introduction","Other"),lesson,{"Topic":".missing"})
+    assert none.custom["Topic"]==""
+print("IDA_PRESET_PASS custom CSS, reusable named profile, missing selector fallback and template")

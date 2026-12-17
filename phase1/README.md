@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.6.0-alpha.1
+# IDA Phase 1 — Windows 0.7.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -29,3 +29,6 @@ Each completed discovery/acquisition saves a lightweight `IDA-discovery-state.js
 Manifest URLs with .m3u8/.mpd are separate selected Media candidates, handled by the independently qualified yt-dlp 2026.12.12 and FFmpeg specialist. IDA verifies successful decode before saving assembled MP4 outputs. Direct MP4/video/audio and VTT caption links remain original-file candidates. Unsupported/protected streams, network-only/extensionless media and authenticated media-provider compatibility require further qualification; this is not a claim of DRM/provider bypass or a final media implementation.
 
 After targeted discovery recovery, proposed names remain stable by default. If nothing has been acquired, you can still deliberately change the filename or folder template; after successful saves, controls lock to protect existing output paths.
+
+## Metadata picker and reusable presets
+Use **Pick metadata from page** to open the current page in Chrome intentionally, hover/click a heading or text element, then name the field (for example Topic). IDA records only the selected CSS selector and text sample, not credentials. You may alternatively enter a CSS selector under **Edit metadata rules**. Use `{Topic}` in filename/folder templates, then rediscover pages to apply it. **Save preset** stores naming/templates/selectors locally in your Windows profile without authentication cookies or course URLs; **Load preset** reuses it on another compatible site. Choose presets manually; none are mandatory. Current picker operates on the page top-level DOM; embedded cross-origin frame element selection is not yet qualified.
