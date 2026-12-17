@@ -38,5 +38,5 @@ def extract_candidates(content,source):
                   node.get("alt") or u.path.rstrip("/").split("/")[-1] or "Resource")
             name=" ".join(str(name).split())[:150]
             result.setdefault(url,Page(url,name,name,source.section,source.course,
-                                       source.wgu,kind="file",source_page=source.url))
+                                       source.wgu,kind="file",source_page=source.url,link_text=name))
     return list(result.values())
