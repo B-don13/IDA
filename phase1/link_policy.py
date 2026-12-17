@@ -10,8 +10,8 @@ RESOURCE_EXTENSIONS=frozenset((
     ".ogg",".mp4",".webm",".vtt",".srt",".m3u8",".mpd",".bin"))
 ACTION_ROUTES=re.compile(r"(?:^|/)(?:sign[_-]?out|log[_-]?out|delete[_-]?account)(?:/|$)",re.I)
 DOWNLOAD_ROUTE=re.compile(r"(?:^|[/_-])(?:download|attachment|export)(?:$|[/_-])",re.I)
-DOWNLOAD_LABEL=re.compile(r"\\b(?:download|save|get)\\b",re.I)
-RESOURCE_LABEL=re.compile(r"\\b(?:video|audio|pdf|file|attachment|document|slides|transcript|handout|worksheet|archive|source\\s+code|mp4|mp3|zip)\\b",re.I)
+DOWNLOAD_LABEL=re.compile(r"\b(?:download|save|get)\b",re.I)
+RESOURCE_LABEL=re.compile(r"\b(?:video|audio|pdf|file|attachment|document|slides|transcript|handout|worksheet|archive|source\s+code|mp4|mp3|zip)\b",re.I)
 
 def excluded_action(url):
     """Do not automatically crawl sign-out or destructive account actions."""
@@ -30,8 +30,8 @@ def is_resource_link(url,text="",explicit_download=False):
 def inferred_extension(text):
     """A preview hint, not proof of the server's Content-Type."""
     label=" ".join(str(text or "").lower().split())
-    if re.search(r"\\b(?:video|mp4)\\b",label):return ".mp4"
-    if re.search(r"\\b(?:audio|mp3)\\b",label):return ".mp3"
-    if re.search(r"\\bpdf\\b",label):return ".pdf"
-    if re.search(r"\\bzip\\b",label):return ".zip"
+    if re.search(r"\b(?:video|mp4)\b",label):return ".mp4"
+    if re.search(r"\b(?:audio|mp3)\b",label):return ".mp3"
+    if re.search(r"\bpdf\b",label):return ".pdf"
+    if re.search(r"\bzip\b",label):return ".zip"
     return ""
