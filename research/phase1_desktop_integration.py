@@ -14,6 +14,7 @@ N=8
 fail_six=False
 transient_fault=False
 block_course_test=False
+route_download_requests=0
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -32,6 +33,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
+        if p=="/public/marked-download":
+            return self.send(200,'''<html><title>Example Lesson</title>
+                <h1>Example Lesson</h1>
+                <a href="/public/video_download_link/opaque">Download this video</a></html>''')
+        if p=="/public/video_download_link/opaque":
+            global route_download_requests
+            route_download_requests+=1
+            return self.send(302,"",headers=(("Location","/public/video-from-link.mp4"),))
+        if p=="/public/video-from-link.mp4":
+            return self.send(200,(ROOT/"media-fixture"/"lesson.mp4").read_bytes(),"video/mp4",
+                headers=(("Content-Disposition",'attachment; filename="video-from-link.mp4"'),))
         if p=="/public/index":
             return self.send(200,'''<html><title>Public Resource Index</title>
               <h1>Public Resource Index</h1>
@@ -425,6 +437,34 @@ try:
         assert not list((ROOT/"images").rglob("*.html"))
         record("individual_images",{"opt_in":True,"image_count":2,"saved":len(originals),
                                     "dom_and_network":True,"standalone_original_bytes":True})
+
+        # A marked file is inventoried without triggering Chrome's downloader.
+        # Only the explicit Acquire phase is permitted to request its bytes.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/public/marked-download");app.scope.set(origin+"/public/")
+        app.destination.set(str(ROOT/"download-routing"));root.update()
+        app.discover_btn.invoke();pump(120)
+        assert route_download_requests==0,"Discovery triggered a real media download"
+        assert len(app.pages)==2 and not app.discovery_issues,[(p.url,p.kind) for p in app.pages]
+        candidate_rows={i for i,p in enumerate(app.pages) if p.kind=="file"}
+        assert len(candidate_rows)==1
+        file_row=app.pages[next(iter(candidate_rows))]
+        assert file_row.extension_hint==".mp4"
+        assert file_row.source_page==origin+"/public/marked-download"
+        assert "Example Lesson - Video" in file_row.heading
+        assert file_row.mime_type==""
+        app.selected=candidate_rows;app.refresh()
+        app.acquire_btn.invoke();pump(90)
+        assert len(app.done)==1 and route_download_requests>=1
+        saved=list((ROOT/"download-routing").rglob("*.mp4"))
+        assert len(saved)==1 and saved[0].read_bytes()==(ROOT/"media-fixture"/"lesson.mp4").read_bytes()
+        decode=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-i",str(saved[0]),
+            "-f","null",os.devnull],capture_output=True,text=True)
+        assert decode.returncode==0 and "Video:" in decode.stderr
+        record("download_route_guard",{"no_unselected_downloads":True,
+            "resource_discovered":True,"source_associated":True,
+            "original_mp4_verified":True,"decoded":True})
 
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
