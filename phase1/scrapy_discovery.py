@@ -14,6 +14,8 @@ from scrapy.spiders import CrawlSpider, Rule
 from scrapy.exceptions import IgnoreRequest, CloseSpider
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
+from .identity import logical_url
+from scrapy.downloadermiddlewares.retry import get_retry_request
 
 class ExistingBrowserMiddleware:
     @classmethod
@@ -28,6 +30,12 @@ class ExistingBrowserMiddleware:
     def process_request(self,request,spider):
         if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
         return deferToThread(self.render,request)
+    def process_exception(self,request,exception,spider):
+        if spider.stop_requested.is_set() or isinstance(exception,IgnoreRequest):return None
+        retry=get_retry_request(request,spider=spider,reason=type(exception).__name__,max_retry_times=1)
+        if retry is not None:
+            print("IDA_RETRY "+json.dumps({"url":request.url,"error":str(exception)[:700]}),flush=True)
+        return retry
     def render(self,request):
         # One Playwright connection per discovery, on its own subprocess-capable loop.
         if self.loop is None:
@@ -48,10 +56,10 @@ class ExistingBrowserMiddleware:
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
             if response is None:raise IgnoreRequest("No response")
-            await wait_async(page,request.url)
-            return HtmlResponse(url=page.url,status=response.status,body=(await page.content()).encode("utf-8"),encoding="utf-8",request=request)
+            content=await wait_async(page,request.url)
+            return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
-            print("IDA_ISSUE "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
+            print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
             raise
         finally:
             await page.close()
@@ -72,13 +80,16 @@ class WebsiteSpider(CrawlSpider):
         self.start_urls=[start]
         self.stop_requested=stop_requested or threading.Event()
         s=scope.rstrip("/")
-        self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",)),callback="page_record",follow=True,errback="page_error"),)
+        self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
         super().__init__(*args,**kwargs)
+    def normalize_links(self,links):
+        for link in links:link.url=logical_url(link.url)
+        return links
     def parse_start_url(self,response,**kwargs):
         return self.page_record(response)
     def page_record(self,response):
         if self.stop_requested.is_set():raise CloseSpider("ida_stopped")
-        yield {"url":response.url,"status":response.status,"html":response.text}
+        yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text}
     def page_error(self,failure):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
 

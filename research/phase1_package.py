@@ -10,9 +10,9 @@ root=Path(os.environ["RUNNER_TEMP"])
 evidence=root/"phase1-ui-evidence"
 report=json.loads((evidence/"report.json").read_text(encoding="utf-8"))
 assert report["result"].startswith("PASS")
-assert len(report["offline"])==6 and report["restart_receipt"]["unchanged"]
+assert len(report["offline"])==6 and report["restart_receipt"]["unchanged"] and report["repeatable_discovery"]["identical"]
 commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-paths=subprocess.check_output(["git","ls-files","phase1","research/phase1_desktop_integration.py","research/phase1_package.py"],text=True).splitlines()
+paths=subprocess.check_output(["git","ls-files","Start IDA.cmd","phase1","research/phase1_desktop_integration.py","research/phase1_package.py"],text=True).splitlines()
 files={p:Path(p).read_bytes() for p in paths}
 files["README.md"]=Path("phase1/README.md").read_bytes()
 files["TEST-RESULTS.json"]=(evidence/"report.json").read_bytes()

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from lxml import html
 from .metadata import extract, plan_paths
 from .readiness import wait_sync, lesson_route, textbook_route
+from .identity import logical_url
 from .receipt import Receipt
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
@@ -35,7 +36,7 @@ def inside(url,scope):
 def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
-    pages={};issues=[];done=False;diagnostics=[]
+    pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set()
     with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
         incoming=queue.Queue()
         def drain():
@@ -67,14 +68,20 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                     if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                         raise ValueError("Unavailable or unsuitable rendered page")
                     if lesson_route(r["url"]) and not p.wgu:
-                        raise ValueError("Textbook lesson metadata incomplete: "+r["url"]+"; title="+p.title)
+                        pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title});continue
                     if textbook_route(r["url"]) and not p.wgu:
-                        issues.append("Navigation page excluded from textbook output: "+r["url"])
+                        diagnostic({"event":"navigation_only","url":r["url"]})
                         continue
-                    pages.setdefault(p.url,p)
-                    diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
+                    resolved.update([logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url])
+                    if p.url in pages:
+                        if pages[p.url]!=p:issues.append("Conflicting metadata for "+p.url)
+                        diagnostic({"event":"duplicate_alias","url":r.get("requested_url",r["url"]),"identity":p.url})
+                    else:
+                        pages[p.url]=p
+                        diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                     progress(f"Discovered {len(pages)} unique pages")
-                elif prefix=="IDA_ISSUE":issues.append(data)
+                elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
+                elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):diagnostic({"event":"render_attempt" if prefix=="IDA_ATTEMPT" else "native_retry",**json.loads(data)})
                 elif prefix=="IDA_STOP":diagnostic({"event":"worker_stop_received",**json.loads(data)})
                 elif prefix=="IDA_DONE":
                     done=True
@@ -86,9 +93,12 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
             except Exception as exc:issues.append(str(exc))
         code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
-    if not pages:issues.extend(diagnostics)
+    for issue in pending:
+        if logical_url(issue["url"]) in resolved:diagnostic({"event":"recovered_issue",**issue})
+        else:issues.append(json.dumps(issue,ensure_ascii=False))
+    if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code})
-    return list(pages.values()),issues
+    return sorted(pages.values(),key=lambda p:(int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url)),issues
 
 def verify(content,p):
     d=html.fromstring(content)
@@ -138,10 +148,10 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     page.goto(marker)
                     tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
                     page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
-                    wait_sync(page,p.url)
+                    snapshot=wait_sync(page,p.url)
                     if stopped():raise RuntimeError("Stopped before capture")
                     if not inside(page.url,default_scope(p.url)):raise RuntimeError("Redirected outside course/site")
-                    current=extract(page.content(),page.url)
+                    current=extract(snapshot,page.url)
                     if p.wgu and not current.wgu:raise ValueError("Rendered textbook metadata incomplete before capture")
                     if current.url!=p.url or current.heading!=p.heading or current.title!=p.title:
                         raise ValueError(f"Rendered page changed since discovery: expected {p.heading!r}, observed {current.heading!r}; rediscover if the change persists")

@@ -8,7 +8,7 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 22
     env:
       PYTHONUTF8: '1'
     steps:

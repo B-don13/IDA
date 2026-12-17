@@ -1,15 +1,16 @@
-# IDA Phase 1 — Windows 0.3.0-alpha.2
+# IDA Phase 1 — Windows 0.3.0-alpha.3
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
-## Upgrade from alpha.1 (your existing installation)
-1. Close IDA, extract this ZIP. Copy the included `phase1` folder **over the existing phase1 folder** inside your previous IDA installation; allow replacement of the supplied files. Keep the existing `.venv`, Chrome installation, IDA connector and SingleFile permission. Do not move the existing connector folder or delete the existing output.
-2. Double-click the existing `phase1\Start-IDA.cmd`. The launcher checks pinned dependencies and repairs missing ones. Python 3.12.10 is already sufficient. No new browser is installed.
+## Complete package — no manual merge
+1. Close IDA and extract this ZIP into a new folder. Keep your previously authorized IDA browser connector folder in place; the connector is unchanged and the existing Chrome authorization remains valid.
+2. Double-click Start-IDA.cmd in phase1 (or Start IDA.cmd at the package root). It automatically checks and installs pinned dependencies in its own environment. No new browser is installed.
+3. Choose a fresh output directory for the acceptance test, preserving the successfully acquired alpha.2 files.
 
 ## First installation only
 Extract to a persistent folder. Chrome 144+ must be signed in normally. Install the official SingleFile extension (Chrome Web Store ID mpiodijhokgodhhofbcjdecpffjipkle). In chrome://extensions enable Developer mode, Load unpacked, and select phase1\bridge. Enable Chrome's remote debugging via chrome://inspect/#remote-debugging; approve native Chrome and SingleFile prompts when requested. Install Python 3.12 with the Windows Python launcher, then run phase1\Start-IDA.cmd. Keep your ordinary authenticated Chrome running.
 
 ## Practical test
-1. Open an actual D336 textbook lesson in normal Chrome. Copy the address to IDA. Leave Scope blank (automatic course scope); choose a fresh output folder. Click Discover pages and approve Chrome if requested.
+1. Open an actual D336 textbook lesson in normal Chrome. Copy the address to IDA. Leave Scope blank (automatic course scope); choose a fresh output folder. Click Discover pages and approve Chrome if requested. Repeat discovery once with the same start and scope; both runs should show the same 30 unique lessons and identical paths.
 2. Expect 30 distinct named lessons and six section folders; if incorrect, click **Export report…** and return the JSON rather than repeating tests. Editing URL/scope invalidates the current inventory until rediscovery.
 3. Select two or three lessons with actual embedded instructional content (click Save cells to toggle, or Clear selection first). Acquire selected. Inspect their local HTML files: actual lesson heading, embedded content and images/styles. If successful, select all and acquire remaining files. Expect 30 HTML files. One additional IDA-acquisition-receipt.json is an output receipt, not a textbook page.
 4. Repeat on a second compatible textbook. Export reports for each run. If discovery/capture fails, stop and send the report; no need to reinstall or provide many screenshots. Reports contain URLs with query strings redacted and page headings, local path previews, discovery stats and full failure messages; do not send credentials.

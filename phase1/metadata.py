@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import urljoin, urlsplit
 from lxml import html
+from .identity import logical_url
 
 @dataclass(frozen=True)
 class Page:
@@ -24,7 +25,7 @@ def extract(content, url):
     heading = doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " unit ")]//h3)').strip()
     wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and (re.match(r"^Section\s+\d+\s*:",part[1],re.I) or part[1]=="Exam Readiness"))
     canon = doc.xpath('string(//link[@rel="canonical"]/@href)').strip()
-    canonical = urljoin(url, canon) if canon else url
+    canonical = logical_url(urljoin(url, canon) if canon else url)
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True)
     heading = doc.xpath("string(//h1)").strip() or heading or title

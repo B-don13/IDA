@@ -30,25 +30,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="blue"/></svg>',"image/svg+xml")
         if "fixture_session=authorized" not in self.headers.get("Cookie",""):
             return self.send(302,"",headers=[("Location","/signin")])
-        if p in ("/learning/course/fictional/first","/learning/course/fictional/last"):
-            return self.send(302,"",headers=[("Location",path(1 if p.endswith("first") else N))])
+        if p.endswith(("/first","/last")):
+            for sec in range(1,4):
+                if p.rsplit("/",1)[0]==section_path(sec):
+                    target=path(2*sec-1 if p.endswith("/first") else 2*sec)
+                    # SPA alias initially has a meaningful title but no lesson/links.
+                    return self.send(200,f'<title>Course navigation</title><h1>Loading section</h1><script>setTimeout(()=>location.replace({json.dumps(target+"#unit-content")}),1600)</script>')
         if p not in EXPECTED: return self.send(404,"<h1>Missing</h1>")
         i=EXPECTED[p]; sec=(i-1)//2+1
-        prev=f'<a href="{path(i-1)}">Previous</a>' if i>1 else ""
-        nxt=f'<a href="{path(i+1)}">Next</a>' if i<N else ""
+        prev_url=(section_path(sec-1)+"/last" if i%2 else path(i-1)) if i>1 else ""
+        next_url=(section_path(sec+1)+"/first" if not i%2 else path(i+1)) if i<N else ""
+        prev=f'<a class="previous-button" href="{prev_url}">Previous</a>' if prev_url else '<button class="previous-button" disabled>Previous</button>'
+        nxt=f'<a class="next-button" href="{next_url}">Next</a>' if next_url else '<button class="next-button" disabled>Next</button>'
         # A realistic shell: title, metadata, navigation and frame are loaded
         # at distinct times, all slower than the old 500/900ms fixed waits.
         frame=html.escape(f'<html><body><h2>Offline lesson {i}</h2><img src="{origin}/image.svg"><p>Frame content {i}</p></body></html>',quote=True)
         heading=f'Unit {i} - Actual heading'+(" changed" if i==6 and fail_six else "")
         title=f'Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX'
         unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
-        navigation=prev+nxt+'<a href="/learning/course/fictional/first">First</a><a href="/learning/course/fictional/last">Last</a><a href="/unrelated">Unrelated</a>'
+        sibling=path(i+1 if i%2 else i-1)
+        navigation=f'<ol id="outline-sidebar-outline"><li><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
         return self.send(200,f'''<!doctype html><html><head><title>Course |</title>
-        <link rel="canonical" href="{origin}{p}"><style>body{{color:rgb(12,34,56)}}</style></head>
+        <link rel="canonical" href="{origin}{p}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
         <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
         <img src="/image.svg"><script>
         setTimeout(()=>{{document.title={json.dumps(title)};document.querySelector("#unit").innerHTML={json.dumps(unit)};}},1300);
-        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(navigation)};}},2100);
+        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(f'<ol id="outline-sidebar-outline"><li><a href="{p}#unit-content">Current</a></li></ol>')};}},2100);
+        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(navigation)};}},3500);
         setTimeout(()=>{{document.querySelector("#frame").innerHTML={json.dumps('<iframe id="unit-iframe" srcdoc="'+frame+'"></iframe>')};}},2800);
         </script></body></html>''')
     def do_POST(self):
@@ -137,6 +145,10 @@ try:
         assert any(e["event"]=="worker_stop_received" for e in app.diagnostics)
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
+        expected={origin+p for p in EXPECTED}
+        assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
+        first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
+        record("first_full_discovery",first_inventory)
         app.scope.set(origin+section_path(2)+"/")
         root.update()
         assert app.acquire_btn.instate(["disabled"])
@@ -150,7 +162,9 @@ try:
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
         record("original_tabs",{"sentinel_preserved":any(p.url=="about:blank#preserve-original-tab" for p in ctx.pages),"lesson_preserved":any(p.url==origin+path(3) and p.locator(".unit h3").inner_text(timeout=3000)=="Unit 3 - Actual heading" for p in ctx.pages)})
         b.close()
-        assert {p.url for p in app.pages}==expected
+        assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
+        assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
+        record("repeatable_discovery",{"identical":True,"unique":len(app.pages),"unresolved":len(app.discovery_issues),"aliases":sum(e["event"]=="duplicate_alias" for e in app.diagnostics)})
         assert report["original_tabs"]["sentinel_preserved"] and report["original_tabs"]["lesson_preserved"]
         app.selected={i for i,p in enumerate(app.pages) if EXPECTED[urlsplit(p.url).path] in (1,3,6)}
         app.refresh()
@@ -205,7 +219,7 @@ try:
         app.endpoint_override=ep;app.sf_id_override=sf_id
         app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"));root.update()
         app.discover_btn.invoke();pump(180)
-        assert {p.url for p in app.pages}==expected
+        assert {p.url for p in app.pages}==expected and [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
         rel=first.relative_to(ROOT/"outputs").as_posix()
         app.selected={i for i,p in enumerate(app.paths) if p.as_posix()==rel}
         assert len(app.selected)==1

@@ -1,2 +1,2 @@
 """IDA Phase 1 controller candidate."""
-__version__="0.3.0-alpha.2"
+__version__="0.3.0-alpha.3"
