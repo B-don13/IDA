@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.11.0-alpha.1
+# IDA Phase 1 — Windows 0.12.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -41,3 +41,6 @@ IDA delegates ordinary HTTP file transfer to the established Requests 2.34.2 str
 
 ## Native discovery controls
 Use **Crawl limits…** in the desktop interface to configure maximum visited pages (1–100,000; default 1,000), link depth (0–500; default 50, zero means unlimited), and comma-separated URL substrings to exclude from discovered links and resources. Native Scrapy DEPTH_LIMIT/CLOSESPIDER_PAGECOUNT and LinkExtractor.deny control traversal; no custom scheduler or crawl engine is used. Changes invalidate the current discovery inventory until rediscovery. These rules are included in user presets and resumable inventory and exported diagnostics. The original starting URL is still visited even if it contains an exclusion substring.
+
+## Native network download headers
+IDA also detects ordinary requested download attachments through the native Playwright response events. This includes extensionless URLs carrying Content-Disposition filename/filename* metadata and application/octet-stream responses. Python's standard email MIME parser decodes and sanitizes names; Requests saves exact original bytes, with existing receipt verification. HTML login pages are excluded. Only actually observed network responses are inventoried; IDA does not click unrelated links or bypass authentication.

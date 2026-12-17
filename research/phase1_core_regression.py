@@ -96,3 +96,17 @@ document=HtmlResponse(url=scope+"root",body=(
 urls=[l.url for l in ex.extract_links(document)]
 assert urls==[scope+"child"],urls
 print("IDA_CRAWL_RULES_PASS native Scrapy LinkExtractor scope and literal exclusions")
+
+from phase1.observed import content_disposition_filename
+opaque={"url":"https://example.org/files/token-872","status":200,
+        "content_type":"application/octet-stream",
+        "content_disposition":"attachment; filename*=UTF-8''Unit%20Instructions.docx",
+        "request_type":"fetch"}
+header_doc=candidate(opaque,source)
+assert header_doc.kind=="file"
+assert header_doc.download_name=="Unit Instructions.docx",header_doc
+assert plan_paths([header_doc])[0].name=="Unit Instructions.docx"
+assert content_disposition_filename('attachment; filename="../../weird.pdf"')=="weird.pdf"
+assert candidate({**opaque,"content_disposition":"","content_type":"application/octet-stream"},source) is None
+assert candidate({**opaque,"content_type":"text/html"},source) is None
+print("IDA_ATTACHMENT_HEADERS_PASS RFC5987 filename, opaque MIME, sanitization and HTML denial")
