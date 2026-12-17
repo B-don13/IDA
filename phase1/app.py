@@ -77,9 +77,14 @@ class App:
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.request_stop);self.stop_btn.pack(side="right",padx=6)
         ttk.Label(footer,textvariable=self.status,wraplength=390).pack(side="left",fill="x",expand=True)
         self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
-        self.name_template.trace_add("write",lambda *a:self.refresh());self.folder_template.trace_add("write",lambda *a:self.refresh())
+        self.name_template.trace_add("write",self.naming_changed);self.folder_template.trace_add("write",self.naming_changed)
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.root.after(100,self.poll);self.refresh()
+    def naming_changed(self,*args):
+        # Recovery preserves old names by default, but nothing saved should
+        # prevent a deliberate owner change to filename/folder rules.
+        if self.locked_paths is not None and not self.done:self.locked_paths=None
+        self.refresh()
     def show_template_help(self):
         messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
     def close_window(self):
@@ -194,7 +199,7 @@ class App:
         fresh=self.inventory_key==self.input_key()
         self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])
         for widget in (self.url_entry,self.scope_entry,self.auto_btn):widget.state(["disabled"] if self.active else ["!disabled"])
-        for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done or self.locked_paths else ["!disabled"])
+        for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
         self.retry_discover_btn.state(["!disabled"] if fresh and not self.active and self.failure_seeds() else ["disabled"])
         self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])

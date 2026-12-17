@@ -27,3 +27,5 @@ Each completed discovery/acquisition saves a lightweight `IDA-discovery-state.js
 
 ## Supported non-DRM media (development qualification)
 Manifest URLs with .m3u8/.mpd are separate selected Media candidates, handled by the independently qualified yt-dlp 2026.12.12 and FFmpeg specialist. IDA verifies successful decode before saving assembled MP4 outputs. Direct MP4/video/audio and VTT caption links remain original-file candidates. Unsupported/protected streams, network-only/extensionless media and authenticated media-provider compatibility require further qualification; this is not a claim of DRM/provider bypass or a final media implementation.
+
+After targeted discovery recovery, proposed names remain stable by default. If nothing has been acquired, you can still deliberately change the filename or folder template; after successful saves, controls lock to protect existing output paths.

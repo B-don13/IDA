@@ -195,7 +195,7 @@ try:
         block_course_test=False
         assert app.retry_discover_btn.instate(["!disabled"])
         app.retry_discover_btn.invoke();pump(120)
-        expected={origin+p for p in EXPECTED}|{origin+PDF_PATH}|{origin+PDF_PATH}
+        expected={origin+p for p in EXPECTED}|{origin+PDF_PATH}
         assert {p.url for p in app.pages}==expected and len(app.pages)==TOTAL and not app.discovery_issues
         assert all((url,path) in [(p.url,str(rel)) for p,rel in zip(app.pages,app.paths)] for url,path in unchanged)
         assert any(e["event"]=="accepted_request" and e["requested_url"]==origin+path(8) for e in app.diagnostics)
@@ -217,7 +217,7 @@ try:
         assert app.acquire_btn.instate(["disabled"])
         app.discover_btn.invoke();pump(180)
         record("discovery",{"status":app.status.get(),"pages":len(app.pages),"urls":[p.url for p in app.pages],"paths":[str(p) for p in app.paths],"issues":app.discovery_issues})
-        expected={origin+p for p in EXPECTED}
+        expected={origin+p for p in EXPECTED}|{origin+PDF_PATH}
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
         record("original_tabs",{"sentinel_preserved":any(p.url=="about:blank#preserve-original-tab" for p in ctx.pages),"lesson_preserved":any(p.url==origin+path(3) and p.locator(".unit h3").inner_text(timeout=3000)=="Unit 3 - Actual heading" for p in ctx.pages)})
         b.close()
