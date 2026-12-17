@@ -29,6 +29,7 @@ class Page:
     custom: dict = field(default_factory=dict)
     mime_type: str = ""
     observed_method: str = ""
+    download_name: str = ""
 
 def extract(content, url, selectors=None):
     doc = html.fromstring(content)
@@ -86,6 +87,8 @@ def render_template(page,template):
 def output_extension(page):
     if page.kind=="media":return ".mp4"
     if page.kind=="file":
+        filename_ext=PurePosixPath(page.download_name.replace("\\","/")).suffix.lower()
+        if re.fullmatch(r"\.[a-z0-9]{1,10}",filename_ext):return filename_ext
         ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
         if re.fullmatch(r"\.[a-z0-9]{1,10}",ext):return ext
         from .observed import MIME_SUFFIX

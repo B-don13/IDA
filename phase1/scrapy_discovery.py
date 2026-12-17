@@ -61,10 +61,11 @@ class ExistingBrowserMiddleware:
                 kind=response.request.resource_type
                 if kind not in ("media","xhr","fetch","texttrack","other","document"):return
                 content_type=response.headers.get("content-type","")
-                if not content_type:return
+                disposition=response.headers.get("content-disposition","")
+                if not content_type and not disposition:return
                 from .observed import plausible_record
                 item={"url":response.url,"status":response.status,
-                      "content_type":content_type,"request_type":kind}
+                      "content_type":content_type,"content_disposition":disposition,"request_type":kind}
                 if plausible_record(item):observed.append(item)
             except Exception:pass
         page.on("response",on_response)

@@ -147,7 +147,8 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
             diagnostic({"event":"network_resource_candidate","url":resource.url,"source":parent.url,"mime":resource.mime_type})
         elif current.kind=="file" and not current.mime_type:
             from dataclasses import replace
-            pages[resource.url]=replace(current,mime_type=resource.mime_type,observed_method="dom_and_response")
+            pages[resource.url]=replace(current,mime_type=resource.mime_type,
+                                             download_name=resource.download_name,observed_method="dom_and_response")
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
     return sort_pages(pages.values()),issues

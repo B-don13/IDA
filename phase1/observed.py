@@ -5,6 +5,7 @@ can acquire or decode it. Playwright owns observation and Scrapy owns traversal.
 """
 from urllib.parse import urlsplit,urlunsplit
 from pathlib import PurePosixPath
+from email.message import Message
 from .metadata import Page
 
 MIME_SUFFIX={
@@ -35,25 +36,38 @@ STREAM_TYPES={"application/vnd.apple.mpegurl","application/x-mpegurl","applicati
 def normalized_mime(value):
     return (value or "").split(";",1)[0].strip().lower()
 
+def content_disposition_filename(header):
+    """Decode RFC 2231/5987 filename metadata using Python's MIME parser."""
+    if not header:return ""
+    message=Message()
+    message["Content-Disposition"]=header
+    if message.get_content_disposition() not in ("attachment","inline"):return ""
+    name=message.get_filename() or ""
+    if not isinstance(name,str):return ""
+    # Discard any user-facing remote path components.
+    return name.replace("\\","/").rsplit("/",1)[-1].strip()[:220]
+
 def plausible_record(data):
     url=data.get("url","")
     split=urlsplit(url)
     mime=normalized_mime(data.get("content_type",""))
     status=data.get("status",0)
+    filename=content_disposition_filename(data.get("content_disposition",""))
     return (split.scheme in ("http","https") and bool(split.netloc)
-            and 200 <= int(status) < 400 and mime in MIME_SUFFIX)
+            and 200 <= int(status) < 400 and mime not in ("text/html","application/xhtml+xml")
+            and (mime in MIME_SUFFIX or bool(filename)))
 
 def candidate(data,source):
     if not plausible_record(data):return None
     split=urlsplit(data["url"])
     url=urlunsplit((split.scheme,split.netloc,split.path,split.query,""))
     mime=normalized_mime(data["content_type"])
-    extension=MIME_SUFFIX[mime]
-    name=PurePosixPath(split.path).name or "Observed resource"
+    download_name=content_disposition_filename(data.get("content_disposition",""))
+    name=download_name or PurePosixPath(split.path).name or "Observed resource"
     if not name or name in (".",".."):name="Observed resource"
     # Keep source name for ordinary human browsing; the output planner adds
     # an extension based on the actual response MIME when absent.
     return Page(url,name,name,source.section,source.course,source.wgu,
                 kind="media" if mime in STREAM_TYPES else "file",
                 source_page=source.url,custom=dict(source.custom),
-                mime_type=mime,observed_method="playwright_response")
+                mime_type=mime,observed_method="playwright_response",download_name=download_name)
