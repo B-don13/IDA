@@ -179,7 +179,7 @@ class App:
             if not 1<=max_pages<=100000 or not 0<=max_depth<=500:raise ValueError()
         except ValueError:
             raise ValueError("Crawl limits: pages must be 1–100,000 and depth 0–500 (0 = unlimited).")
-        excluded=[term.strip() for term in re.split(r"[\\n,;]+",self.exclude_terms.get()) if term.strip()]
+        excluded=[term.strip() for term in re.split(r"[\n,;]+",self.exclude_terms.get()) if term.strip()]
         if len(excluded)>100 or any(len(term)>120 for term in excluded):
             raise ValueError("Use at most 100 exclusion terms, each no more than 120 characters.")
         return max_pages,max_depth,excluded
@@ -201,7 +201,7 @@ class App:
             try:
                 a,b,c=vars
                 max_pages=int(a.get());max_depth=int(b.get())
-                excluded=[x.strip() for x in re.split(r"[\\n,;]+",c.get()) if x.strip()]
+                excluded=[x.strip() for x in re.split(r"[\n,;]+",c.get()) if x.strip()]
                 if not 1<=max_pages<=100000 or not 0<=max_depth<=500:raise ValueError()
                 if len(excluded)>100 or any(len(x)>120 for x in excluded):raise ValueError()
             except ValueError:
@@ -233,7 +233,7 @@ class App:
         return (url,scope,self.max_pages.get().strip(),self.max_depth.get().strip(),self.exclude_terms.get().strip())
     def inputs_changed(self,*args):
         if self.pages:
-            if self.inventory_key!=self.input_key():self.status.set("Address or scope changed. Discover again before acquisition.")
+            if self.inventory_key!=self.input_key():self.status.set("Address, scope or crawl limits changed. Discover again before acquisition.")
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
