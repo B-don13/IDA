@@ -1,7 +1,7 @@
-name: IDA Phase 1 desktop orchestration integration
+name: IDA Phase 1 Scrapy desktop orchestration qualification
 on:
   push:
-    branches: [research/phase1-engine-qualification]
+    branches: [research/phase1-scrapy-qualification]
     paths: ['.github/workflows/ida-phase1-desktop-integration.yml','research/phase1_desktop_integration.py','phase1/**']
 permissions:
   contents: read

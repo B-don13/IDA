@@ -2,7 +2,7 @@
 import asyncio
 from dataclasses import asdict
 from pathlib import Path
-import os, re, time, tempfile, uuid
+import os, re, time, tempfile, uuid, subprocess, sys, json
 from urllib.parse import urlsplit
 from lxml import html
 from .metadata import extract, plan_paths
@@ -30,48 +30,33 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-async def discover_async(start,scope,endpoint,progress,stopped,max_pages=1000,max_depth=50):
-    from crawl4ai import AsyncWebCrawler,BrowserConfig,CrawlerRunConfig,CacheMode
-    from crawl4ai.deep_crawling import DFSDeepCrawlStrategy
-    from crawl4ai.deep_crawling.filters import FilterChain,URLPatternFilter
-    if not inside(start,scope): raise ValueError("Starting page must be within the scope.")
-    s=scope.rstrip("/")
-    pattern=r"^"+re.escape(s)+r"(?:/|\?|$)"
-    strategy=DFSDeepCrawlStrategy(max_depth=max_depth,max_pages=max_pages,include_external=False,filter_chain=FilterChain([URLPatternFilter(patterns=pattern,use_glob=False)]),should_cancel=stopped)
-    from playwright.async_api import async_playwright
-    async with async_playwright() as pw:
-        browser=await pw.chromium.connect_over_cdp(endpoint,timeout=30000)
-        context=browser.contexts[0]
-        owned=await context.new_page()
-        session=await context.new_cdp_session(owned)
-        info=(await session.send("Target.getTargetInfo"))["targetInfo"]
-        await session.detach()
-        try:
-            cfg=BrowserConfig(browser_mode="custom",cdp_url=endpoint,create_isolated_context=False,cdp_cleanup_on_close=True,verbose=False,browser_context_id=info.get("browserContextId"),target_id=info["targetId"])
-            run=CrawlerRunConfig(cache_mode=CacheMode.BYPASS,deep_crawl_strategy=strategy,delay_before_return_html=.5,stream=True,semaphore_count=1,session_id="ida-"+uuid.uuid4().hex,verbose=False)
-            pages={}; issues=[]
-            async with AsyncWebCrawler(config=cfg) as crawler:
-                async for r in await crawler.arun(url=start,config=run):
-                    try:
-                        final=r.redirected_url or r.url
-                        if not r.success or not r.html or not inside(final,scope):
-                            raise ValueError("Unavailable or redirected outside scope")
-                        p=extract(r.html,final)
-                        if not inside(p.url,scope):raise ValueError("Canonical URL outside scope")
-                        d=html.fromstring(r.html)
-                        if d.xpath('//input[@type="password"]'):raise ValueError("Login page; sign in normally and retry")
-                        if not p.title and not p.heading:raise ValueError("No page title or heading")
-                        pages.setdefault(p.url,p)
-                        progress(f"Discovered {len(pages)} unique pages")
-                    except Exception as exc:
-                        issues.append(f"{r.url}: {exc}")
-                        progress(f"Discovered {len(pages)} unique pages; {len(issues)} skipped")
-        finally:
-            if not owned.is_closed():await owned.close()
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50):
+    if not inside(start,scope):raise ValueError("Starting page must be within scope")
+    args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
+    pages={};issues=[];done=False
+    with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+        for line in proc.stdout:
+            if stopped():
+                proc.terminate();break
+            prefix,_,data=line.partition(" ")
+            try:
+                if prefix=="IDA_PAGE":
+                    r=json.loads(data)
+                    p=extract(r["html"],r["url"])
+                    d=html.fromstring(r["html"])
+                    if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
+                        raise ValueError("Unavailable or unsuitable rendered page")
+                    pages.setdefault(p.url,p)
+                    progress(f"Discovered {len(pages)} unique pages")
+                elif prefix=="IDA_ISSUE":issues.append(data)
+                elif prefix=="IDA_DONE":
+                    done=True
+                    reason=json.loads(data).get("reason")
+                    if reason!="finished":issues.append("Crawler stopped: "+str(reason))
+            except Exception as exc:issues.append(str(exc))
+        code=proc.wait()
+    if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
     return list(pages.values()),issues
-
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,**kw):
-    return asyncio.run(discover_async(start,scope,endpoint,progress,stopped,**kw))
 
 def verify(content,p):
     d=html.fromstring(content)
