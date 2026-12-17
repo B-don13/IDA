@@ -32,7 +32,7 @@ class Page:
     download_name: str = ""
     site: str = ""
 
-def generic_section(doc,heading):
+def generic_section(doc,heading,title=""):
     """Discover ordinary section context from semantic metadata or breadcrumbs.
 
     Deliberately reject a complete article/container's text as a section name.
@@ -62,7 +62,7 @@ def generic_section(doc,heading):
         labels=[s for s in labels if 1<len(s)<=110]
         if len(labels)>=2:
             # Breadcrumbs ending at this document are page names, not sections.
-            if labels[-1].casefold()==heading.casefold():return labels[-2]
+            if labels[-1].casefold() in (heading.casefold(),title.casefold()):return labels[-2]
             return labels[-1]
     return ""
 
@@ -92,7 +92,7 @@ def extract(content, url, selectors=None):
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True,**fields)
     heading = h1 or heading or title
-    section = generic_section(doc,heading)
+    section = generic_section(doc,heading,title)
     return Page(canonical,title,heading,section,"",False,**fields)
 
 def clean(s):

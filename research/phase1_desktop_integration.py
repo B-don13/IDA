@@ -48,7 +48,9 @@ class Handler(BaseHTTPRequestHandler):
               ]).then(()=>document.querySelector('main').setAttribute('aria-busy','false')),350);
               </script></html>''')
         if p=="/public/part2":
-            return self.send(200,'<html><title>Part Two</title><h1>Another public document</h1><p>Independent generic site content.</p></html>')
+            return self.send(200,'''<html><title>Part Two</title><h1>Another public document</h1>
+                <nav aria-label="Breadcrumb"><ol><li>Home</li><li>Guides</li><li>Part Two</li></ol></nav>
+                <p>Independent generic site content.</p></html>''')
         if p=="/public/facts.pdf":return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/large.bin":
             size=70*1024*1024
@@ -355,12 +357,14 @@ try:
         app.destination.set(str(ROOT/"public_outputs"));root.update()
         app.discover_btn.invoke();pump(120)
         assert len(app.pages)==9 and {p.kind for p in app.pages}=={"html","file","media"}
+        assert any(p.url.endswith("/public/part2") and p.section=="Guides" for p in app.pages)
         assert any(p.url.endswith("/public/fileattachment") and p.download_name=="Unit Instructions.docx" for p in app.pages)
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         app.acquire_btn.invoke();pump(120)
         assert len(app.done)==9
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
+        assert (ROOT/"public_outputs"/"Guides"/"Another public document.html").exists()
         attachments=list((ROOT/"public_outputs").rglob("*.docx"))
         assert len(attachments)==1 and attachments[0].name=="Unit Instructions.docx"
         assert attachments[0].read_bytes()==b"PK-IDA-ORIGINAL-DOCX"
@@ -381,7 +385,7 @@ try:
         assert any(x["video"] for x in inspected)
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
-        record("public_website",{"discovered":9,"html":2,"files":6,"media":1,"caption":True,"streamed_large":True,"attachment_headers":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
+        record("public_website",{"discovered":9,"html":2,"files":6,"media":1,"caption":True,"streamed_large":True,"attachment_headers":True,"generic_breadcrumb_section":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
         # The PDF adapter must run independently of an installed SingleFile bridge.
         # The source/extension metadata comes from native Playwright observations.
         import phase1.controller as app_controller
