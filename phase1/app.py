@@ -608,7 +608,8 @@ class App:
             new_fixed[p.url]=target;used.add(str(target).casefold())
         self.locked_paths=new_fixed
         self.done={i for i,p in enumerate(self.pages) if p.url in old and old[p.url][3]}
-        self.selected={i for i,p in enumerate(self.pages) if p.url not in old or old[p.url][2]}
+        # Recovery must not silently select newly found resources.
+        self.selected={i for i,p in enumerate(self.pages) if p.url in old and old[p.url][2]}
         self.row_status={i:old[p.url][4] for i,p in enumerate(self.pages) if p.url in old}
         def unresolved(issue):
             try:
@@ -632,6 +633,18 @@ class App:
         except ValueError as exc:self.status.set(str(exc));return
         folder=self.destination.get().strip()
         if not folder:self.status.set("Choose a destination folder.");return
+        if len(ids)>30:
+            from collections import Counter
+            types=Counter(resource_type(self.pages[i]) for i in ids)
+            summary=", ".join(f"{kind}: {count}" for kind,count in sorted(types.items()))
+            if not messagebox.askyesno(
+                    "Confirm large acquisition",
+                    f"Acquire {len(ids)} selected resources?\n\n{summary}\n\n"
+                    "This can consume substantial disk space and download time. "
+                    "Only explicitly selected resources will be acquired.",
+                    parent=self.root):
+                self.status.set("Large acquisition cancelled; selection preserved.")
+                return
         pages=[self.pages[i] for i in ids];paths=[self.paths[i] for i in ids]
         self.status.set(f"Acquiring {len(ids)} selected pages…")
         def work():
