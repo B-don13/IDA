@@ -249,6 +249,41 @@ try:
         record("targeted_discovery_recovery",{"count":len(app.pages),"retained":len(unchanged),"issues":len(app.discovery_issues)})
         first_inventory=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
         record("first_full_discovery",first_inventory)
+
+        # Inventory UX: selection is empty by default, filters never recrawl,
+        # group selection is exclusive and visible, sorting preserves row IDs.
+        assert not app.selected
+        assert len(app.visible_rows)==TOTAL
+        initial_ids={p.url for p in app.pages}
+        app.type_filter.set("Document");app.refresh()
+        documents=list(app.visible_rows)
+        assert len(documents)==1 and app.pages[documents[0]].kind=="file"
+        app.select(True)
+        assert app.selected==set(documents)
+        app.selected_only.set(True);app.refresh()
+        assert app.visible_rows==documents
+        app.sort_by("heading");assert set(app.visible_rows)==set(documents)
+        app.sort_by("heading");assert set(app.visible_rows)==set(documents)
+        app.clear_filters();app.select(False)
+        assert not app.selected and len(app.visible_rows)==TOTAL
+        target_group=str(app.paths[0].parent)
+        assert target_group!="."
+        app.group.set(target_group)
+        app.select_group()
+        assert app.selected=={i for i,rel in enumerate(app.paths) if str(rel.parent)==target_group}
+        assert app.group_only.get() and set(app.visible_rows)==app.selected
+        app.clear_filters();app.select(False)
+        app.search_text.set("Unit 3");root.update()
+        assert app.visible_rows and all("unit 3" in (app.pages[i].heading+" "+app.pages[i].title+" "+str(app.paths[i])).lower() for i in app.visible_rows)
+        app.clear_filters()
+        assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
+        assert {p.url for p in app.pages}==initial_ids
+        app.sort_field="";app.sort_descending=False
+        record("inventory_ui_controls",{"type_document_rows":len(documents),
+            "exclusive_group_selection":True,"sort_preserved_indexes":True,
+            "live_search_no_recrawl":True,"default_selection_empty":True})
+
+
         app.custom_selectors={"Topic":".unit h3"}
         app.name_template.set("{Topic} - {Heading}")
         app.folder_template.set("{Course}/{Section}")
