@@ -45,7 +45,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
     if seeds is not None:
         if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
-    if getattr(sys,"frozen",False):worker=[sys.executable,"--scrapy-worker"]
+    if getattr(sys,"frozen",False):
+        native_worker=Path(sys.executable).with_name("IDA-Worker.exe")
+        if not native_worker.is_file():raise RuntimeError("Bundled IDA-Worker.exe not found beside IDA.exe.")
+        worker=[str(native_worker),"--scrapy-worker"]
     elif os.environ.get("IDA_TEST_FROZEN_WORKER"):worker=[os.environ["IDA_TEST_FROZEN_WORKER"],"--scrapy-worker"]
     else:worker=[sys.executable,"-m","phase1.scrapy_discovery"]
     args=[*worker,start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]

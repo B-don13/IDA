@@ -3,7 +3,15 @@ import sys,multiprocessing
 def main():
     multiprocessing.freeze_support()
     if len(sys.argv)>1 and sys.argv[1]=="--smoke":
-        import scrapy,playwright,yt_dlp,imageio_ffmpeg
+        import scrapy,playwright,yt_dlp,imageio_ffmpeg,certifi
+        from pathlib import Path
+        from playwright.sync_api import sync_playwright
+        import subprocess
+        # Exercise the native Playwright driver and bundled FFmpeg, not imports alone.
+        with sync_playwright() as pw:assert pw.chromium is not None
+        assert Path(certifi.where()).is_file(), "Native CA trust bundle unavailable"
+        ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
+        assert subprocess.run([ffmpeg,"-version"],capture_output=True,timeout=30).returncode==0
         from lxml import html
         from phase1 import __version__
         from phase1.app import App

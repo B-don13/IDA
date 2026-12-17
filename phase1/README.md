@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.13.0-alpha.1
+# IDA Phase 1 — Windows 0.14.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -47,3 +47,6 @@ IDA also detects ordinary requested download attachments through the native Play
 
 ## Generic site hierarchy
 IDA derives ordinary website section groupings from explicit semantic article/category metadata, data-section attributes and common breadcrumb navigation. It avoids treating the full text of a generic `.section` container as a folder name. `{Site}` is available for grouping files by the current page's `og:site_name` (falling back to hostname), and resource files inherit their parent page's site identity. Unknown sections remain `Uncategorized`; website presets and custom selectors allow overrides without hardcoded website/course fixes.
+
+## Complete Windows installation
+The preferred complete package is the standalone native Windows installer built by Inno Setup, producing a Start Menu entry and optional desktop shortcut. No Python installation or source-file merges are required. It includes the Windows GUI executable IDA.exe, hidden helper IDA-Worker.exe, and the unchanged IDA Chrome connector directory. Existing user data in Downloads/IDA and the user-local IDA presets directory are kept separate from the install folder. The official SingleFile Chrome extension and the browser's permission to connect to your existing signed-in Chrome remain user-controlled one-time prerequisites. A portable ZIP is also built and qualified. No claims of final release or real WGU acceptance until verified.

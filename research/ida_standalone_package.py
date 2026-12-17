@@ -4,15 +4,18 @@ from phase1 import __version__
 import hashlib,json,os,shutil,subprocess,zipfile
 root=Path("dist/IDA")
 exe=root/"IDA.exe"
-assert exe.is_file(),"No IDA Windows executable"
-def run(*args):
-    r=subprocess.run([str(exe),*args],capture_output=True,text=True,timeout=75)
+worker=root/"IDA-Worker.exe"
+assert exe.is_file() and worker.is_file(),"Missing GUI or native bundled worker"
+def run(program,*args):
+    r=subprocess.run([str(program),*args],capture_output=True,text=True,timeout=75)
     if r.returncode:raise RuntimeError((r.stdout+"\n"+r.stderr)[-2400:])
     return r.stdout
-assert "IDA_STANDALONE_SMOKE_PASS" in run("--smoke")
+# The windowless GUI smoke initializes Tk widgets; console worker prints diagnostics.
+run(exe,"--smoke")
+assert "IDA_STANDALONE_SMOKE_PASS" in run(worker,"--smoke")
 report=Path(os.environ["RUNNER_TEMP"])/"phase1-ui-evidence"/"report.json"
 assert report.exists() and "PASS" in json.loads(report.read_text(encoding="utf8"))["result"]
-help_output=run("--scrapy-worker","--help")
+help_output=run(worker,"--scrapy-worker","--help")
 assert "max-depth" in help_output and "scope" in help_output
 shutil.copytree("phase1/bridge",root/"Chrome Connector")
 (root/"README.txt").write_text(
@@ -29,7 +32,7 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 manifest={"version":__version__,"source_commit":subprocess.check_output(
     ["git","rev-parse","HEAD"],text=True).strip(),
     "build_run":os.getenv("GITHUB_RUN_ID"),
-    "frozen_checks":["--smoke","--scrapy-worker --help"],
+    "frozen_checks":["IDA.exe --smoke","IDA-Worker.exe --smoke","IDA-Worker.exe --scrapy-worker --help","complete Windows CDP+SingleFile integration"],
     "files":{str(p.relative_to(root)).replace("\\","/"):sha(p) for p in files}}
 (root/"BUILD-MANIFEST.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
 out=Path(os.environ.get("RUNNER_TEMP","."))/"ida-exe-artifact";out.mkdir(exist_ok=True)

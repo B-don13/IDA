@@ -1,9 +1,9 @@
 name: IDA standalone Windows build qualification
 on:
   push:
-    branches: [research/windows-standalone, development/consolidated-v1, development/crawl-controls, development/download-headers, development/generic-metadata]
+    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe, development/windows-installer, development/release-candidate]
     paths: ['ida_entry.py','ida.spec','research/ida_standalone_package.py',
-            '.github/workflows/ida-windows-standalone.yml','phase1/**']
+            '.github/workflows/ida-windows-standalone.yml','phase1/**','installer/IDA.iss','research/ida_installer_qualification.py']
 permissions:
   contents: read
 concurrency:
@@ -28,9 +28,33 @@ jobs:
       - run: python -m playwright install chromium
       - name: Exercise bundled Scrapy worker in complete Windows integration
         run: |
-          $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA.exe).Path
+          $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA-Worker.exe).Path
           python -m research.phase1_desktop_integration
       - run: python -m research.ida_standalone_package
+      - name: Install mature Inno Setup specialist
+        run: choco install innosetup --version=6.7.1 -y --no-progress --limit-output
+      - name: Compile native Windows installer
+        shell: pwsh
+        run: |
+          $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler not found" }
+          $ver = (& python -c "from phase1 import __version__; print(__version__)").Trim()
+          & $compiler "/DAppVersion=$ver" "installer\IDA.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Silent-install and integrity-test complete native application
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\installer\IDA-*-Setup-Windows.exe | Select-Object -First 1 -ExpandProperty FullName
+          $install = Join-Path $env:RUNNER_TEMP "ida-installer-qa"
+          & $setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$install"
+          if ($LASTEXITCODE -ne 0) { throw "IDA installer returned $LASTEXITCODE" }
+          & python -m research.ida_installer_qualification "$install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IDA-Windows-Installer-candidate
+          path: dist/installer/IDA-*-Setup-Windows.exe
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

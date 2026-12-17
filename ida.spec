@@ -17,6 +17,8 @@ a=Analysis(["ida_entry.py"],pathex=[str(Path(".").resolve())],
     binaries=binaries,datas=extra,hiddenimports=sorted(set(hidden)),
     hookspath=[],hooksconfig={},runtime_hooks=[],excludes=[],noarchive=False)
 pyz=PYZ(a.pure)
-exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name="IDA",
+gui=EXE(pyz,a.scripts,[],exclude_binaries=True,name="IDA",
+    debug=False,bootloader_ignore_signals=False,strip=False,upx=False,console=False)
+worker=EXE(pyz,a.scripts,[],exclude_binaries=True,name="IDA-Worker",
     debug=False,bootloader_ignore_signals=False,strip=False,upx=False,console=True)
-coll=COLLECT(exe,a.binaries,a.datas,strip=False,upx=False,name="IDA")
+coll=COLLECT(gui,worker,a.binaries,a.datas,strip=False,upx=False,name="IDA")
