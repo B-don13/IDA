@@ -90,6 +90,7 @@ try:
         assert page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading"
         # Invoke the actual desktop controls; only browser connection and unpacked
         # test extension ID differ from production. No test doubles.
+        sentinel=ctx.pages[0];sentinel.goto("about:blank#preserve-original-tab")
         root=tk.Tk();app=App(root)
         app.endpoint_override=ep;app.sf_id_override=sf_id
         app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"))
@@ -110,7 +111,9 @@ try:
         app.discover_btn.invoke();pump(120)
         record("discovery",{"status":app.status.get(),"pages":len(app.pages),"urls":[p.url for p in app.pages],"paths":[str(p) for p in app.paths]})
         expected={origin+p for p in EXPECTED}
+        record("original_tabs",{"sentinel_preserved":not sentinel.is_closed() and sentinel.url=="about:blank#preserve-original-tab","lesson_preserved":not page.is_closed() and page.url==origin+path(3)})
         assert {p.url for p in app.pages}==expected
+        assert report["original_tabs"]["sentinel_preserved"] and report["original_tabs"]["lesson_preserved"]
         app.selected={i for i,p in enumerate(app.pages) if EXPECTED[urlsplit(p.url).path] in (1,3,6)}
         app.refresh()
         # Force a mismatch on one selected lesson. Actual SingleFile capture must

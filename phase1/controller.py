@@ -32,31 +32,42 @@ def inside(url,scope):
 
 async def discover_async(start,scope,endpoint,progress,stopped,max_pages=1000,max_depth=50):
     from crawl4ai import AsyncWebCrawler,BrowserConfig,CrawlerRunConfig,CacheMode
-    from crawl4ai.deep_crawling import BFSDeepCrawlStrategy
+    from crawl4ai.deep_crawling import DFSDeepCrawlStrategy
     from crawl4ai.deep_crawling.filters import FilterChain,URLPatternFilter
     if not inside(start,scope): raise ValueError("Starting page must be within the scope.")
     s=scope.rstrip("/")
     pattern=r"^"+re.escape(s)+r"(?:/|\?|$)"
-    strategy=BFSDeepCrawlStrategy(max_depth=max_depth,max_pages=max_pages,include_external=False,filter_chain=FilterChain([URLPatternFilter(patterns=pattern,use_glob=False)]),should_cancel=stopped)
-    cfg=BrowserConfig(browser_mode="custom",cdp_url=endpoint,create_isolated_context=False,cdp_cleanup_on_close=False,verbose=False)
-    run=CrawlerRunConfig(cache_mode=CacheMode.BYPASS,deep_crawl_strategy=strategy,delay_before_return_html=.5,stream=True,verbose=False)
-    pages={}; issues=[]
-    async with AsyncWebCrawler(config=cfg) as crawler:
-        async for r in await crawler.arun(url=start,config=run):
-            try:
-                final=r.redirected_url or r.url
-                if not r.success or not r.html or not inside(final,scope):
-                    raise ValueError("Unavailable or redirected outside scope")
-                p=extract(r.html,final)
-                if not inside(p.url,scope):raise ValueError("Canonical URL outside scope")
-                d=html.fromstring(r.html)
-                if d.xpath('//input[@type="password"]'):raise ValueError("Login page; sign in normally and retry")
-                if not p.title and not p.heading:raise ValueError("No page title or heading")
-                pages.setdefault(p.url,p)
-                progress(f"Discovered {len(pages)} unique pages")
-            except Exception as exc:
-                issues.append(f"{r.url}: {exc}")
-                progress(f"Discovered {len(pages)} unique pages; {len(issues)} skipped")
+    strategy=DFSDeepCrawlStrategy(max_depth=max_depth,max_pages=max_pages,include_external=False,filter_chain=FilterChain([URLPatternFilter(patterns=pattern,use_glob=False)]),should_cancel=stopped)
+    from playwright.async_api import async_playwright
+    async with async_playwright() as pw:
+        browser=await pw.chromium.connect_over_cdp(endpoint,timeout=30000)
+        context=browser.contexts[0]
+        owned=await context.new_page()
+        session=await context.new_cdp_session(owned)
+        info=(await session.send("Target.getTargetInfo"))["targetInfo"]
+        await session.detach()
+        try:
+            cfg=BrowserConfig(browser_mode="custom",cdp_url=endpoint,create_isolated_context=False,cdp_cleanup_on_close=True,verbose=False,browser_context_id=info.get("browserContextId"),target_id=info["targetId"])
+            run=CrawlerRunConfig(cache_mode=CacheMode.BYPASS,deep_crawl_strategy=strategy,delay_before_return_html=.5,stream=True,semaphore_count=1,session_id="ida-"+uuid.uuid4().hex,verbose=False)
+            pages={}; issues=[]
+            async with AsyncWebCrawler(config=cfg) as crawler:
+                async for r in await crawler.arun(url=start,config=run):
+                    try:
+                        final=r.redirected_url or r.url
+                        if not r.success or not r.html or not inside(final,scope):
+                            raise ValueError("Unavailable or redirected outside scope")
+                        p=extract(r.html,final)
+                        if not inside(p.url,scope):raise ValueError("Canonical URL outside scope")
+                        d=html.fromstring(r.html)
+                        if d.xpath('//input[@type="password"]'):raise ValueError("Login page; sign in normally and retry")
+                        if not p.title and not p.heading:raise ValueError("No page title or heading")
+                        pages.setdefault(p.url,p)
+                        progress(f"Discovered {len(pages)} unique pages")
+                    except Exception as exc:
+                        issues.append(f"{r.url}: {exc}")
+                        progress(f"Discovered {len(pages)} unique pages; {len(issues)} skipped")
+        finally:
+            if not owned.is_closed():await owned.close()
     return list(pages.values()),issues
 
 def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,**kw):
@@ -120,7 +131,8 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)
                     try:
                         with os.fdopen(fd,"wb") as stream:stream.write(content.encode("utf-8"))
-                        os.link(tmp,dest)
+                        if os.name=="nt":os.rename(tmp,dest)
+                        else:os.link(tmp,dest)
                     finally:
                         Path(tmp).unlink(missing_ok=True)
                     results[i]=(True,str(dest));progress(i,"Saved")
