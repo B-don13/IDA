@@ -46,8 +46,19 @@ jobs:
         run: |
           $setup = Get-ChildItem dist\installer\IDA-*-Setup-Windows.exe | Select-Object -First 1 -ExpandProperty FullName
           $install = Join-Path $env:RUNNER_TEMP "ida-installer-qa"
-          & $setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$install"
-          if ($LASTEXITCODE -ne 0) { throw "IDA installer returned $LASTEXITCODE" }
+          # Inno Setup is a GUI-subsystem program. PowerShell's call operator
+          # does not reliably wait for it or set LASTEXITCODE.
+          $installerLog = Join-Path $env:RUNNER_TEMP "ida-inno-install.log"
+          $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCANCEL',"/DIR=$install","/LOG=$installerLog")
+          $process = Start-Process -FilePath $setup -ArgumentList $args -PassThru -Wait
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path $installerLog) { Get-Content $installerLog -Tail 80 }
+            throw "IDA installer returned exit code $($process.ExitCode)"
+          }
+          if (-not (Test-Path (Join-Path $install 'BUILD-MANIFEST.json'))) {
+            if (Test-Path $installerLog) { Get-Content $installerLog -Tail 80 }
+            throw "Installer exited successfully but its manifest was not installed"
+          }
           & python -m research.ida_installer_qualification "$install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
