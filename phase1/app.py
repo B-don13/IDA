@@ -79,10 +79,12 @@ class App:
         actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
         ttk.Button(actions,text="Select visible",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
+        ttk.Label(options,text="Group:").pack(side="left",padx=(4,0))
         self.group=tk.StringVar()
-        self.group_box=ttk.Combobox(options,textvariable=self.group,width=21,state="readonly")
-        self.group_box.pack(side="left",padx=5)
-        ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
+        self.group_box=ttk.Combobox(options,textvariable=self.group,width=39,height=25,state="readonly")
+        self.group_box.pack(side="left",padx=5,fill="x",expand=True)
+        self.group_btn=ttk.Button(options,text="Select only group",command=self.select_group)
+        self.group_btn.pack(side="left")
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
         self.image_check=ttk.Checkbutton(options,text="Individual images",variable=self.include_images)
         self.image_check.pack(side="right",padx=5)
@@ -90,10 +92,29 @@ class App:
         ttk.Button(actions,text="Resume inventory…",command=self.load_session).pack(side="left",padx=4)
         ttk.Button(actions,text="Export report…",command=self.export_report).pack(side="right",padx=4)
         ttk.Button(actions,text="Discovery / errors",command=self.show_issues).pack(side="right",padx=4)
+        filters=ttk.Frame(body);filters.pack(fill="x",pady=(0,7))
+        ttk.Label(filters,text="Find:").pack(side="left")
+        self.search_entry=ttk.Entry(filters,textvariable=self.search_text,width=26)
+        self.search_entry.pack(side="left",padx=(6,10))
+        ttk.Label(filters,text="Type:").pack(side="left")
+        self.type_box=ttk.Combobox(filters,textvariable=self.type_filter,values=FILTER_TYPES,
+                                   state="readonly",width=13)
+        self.type_box.pack(side="left",padx=(6,8))
+        self.type_box.bind("<<ComboboxSelected>>",lambda e:self.refresh())
+        ttk.Checkbutton(filters,text="Selected only",variable=self.selected_only,
+                        command=self.refresh).pack(side="left",padx=4)
+        ttk.Checkbutton(filters,text="Group only",variable=self.group_only,
+                        command=self.refresh).pack(side="left",padx=4)
+        ttk.Button(filters,text="Clear filters",command=self.clear_filters).pack(side="left",padx=6)
+        ttk.Label(filters,textvariable=self.selection_summary).pack(side="right",padx=(8,0))
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
-        self.tree=ttk.Treeview(grid,columns=("selected","heading","path","status"),show="headings",selectmode="none")
-        for col,label,width in [("selected","Save",55),("heading","Page",200),("path","Output file (preview)",345),("status","Status",245)]:
-            self.tree.heading(col,text=label);self.tree.column(col,width=width,minwidth=45 if col=="selected" else 80,stretch=col in ("heading","path","status"))
+        self.tree=ttk.Treeview(grid,columns=("selected","type","heading","path","status"),show="headings",selectmode="none")
+        self.columns=[("selected","Save",60),("type","Type",105),("heading","Page / resource",310),
+                      ("path","Output file (preview)",475),("status","Status",155)]
+        for col,label,width in self.columns:
+            self.tree.heading(col,text=label,command=lambda col=col:self.sort_by(col))
+            self.tree.column(col,width=width,minwidth=55 if col=="selected" else 90,
+                             stretch=col in ("heading","path"))
         v=ttk.Scrollbar(grid,orient="vertical",command=self.tree.yview);self.tree.configure(yscrollcommand=v.set)
         h=ttk.Scrollbar(grid,orient="horizontal",command=self.tree.xview);self.tree.configure(xscrollcommand=h.set)
         h.pack(side="bottom",fill="x");v.pack(side="right",fill="y");self.tree.pack(side="left",fill="both",expand=True)
@@ -110,6 +131,7 @@ class App:
         self.exclude_terms.trace_add("write",self.inputs_changed)
         self.include_images.trace_add("write",self.inputs_changed)
         self.name_template.trace_add("write",self.naming_changed);self.folder_template.trace_add("write",self.naming_changed)
+        self.search_text.trace_add("write",lambda *_:self.refresh())
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.root.after(100,self.poll);self.refresh()
     def naming_changed(self,*args):
