@@ -91,10 +91,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                             pages[p.url]=p
                             diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                         for resource in extract_candidates(r["html"],p):
-                        if resource.url not in pages:
-                            pages[resource.url]=resource
-                            diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
-                    progress(f"Discovered {len(pages)} unique resources/pages")
+                            if resource.url not in pages:
+                                pages[resource.url]=resource
+                                diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
+                        progress(f"Discovered {len(pages)} unique resources/pages")
                     elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
                     elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
                         event=json.loads(data)
