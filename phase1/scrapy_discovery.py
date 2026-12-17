@@ -12,6 +12,7 @@ from scrapy.http import HtmlResponse
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
 from scrapy.exceptions import IgnoreRequest, CloseSpider
+from .link_policy import is_resource_link, excluded_action
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
 from .identity import logical_url
@@ -113,7 +114,11 @@ class WebsiteSpider(CrawlSpider):
         super().__init__(*args,**kwargs)
     def normalize_links(self,links):
         for link in links:link.url=logical_url(link.url)
-        return [link for link in links if link.url not in self.known]
+        # Follow HTML pages only. Do not navigate download-labelled endpoints
+        # that may redirect to attachments inside the owner's Chrome session.
+        return [link for link in links if link.url not in self.known
+                and not excluded_action(link.url)
+                and not is_resource_link(link.url,link.text)]
     def parse_start_url(self,response,**kwargs):
         return self.page_record(response)
     def page_record(self,response):
