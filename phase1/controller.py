@@ -1,4 +1,4 @@
-"""Thin orchestration: existing Crawl4AI, Chrome CDP and SingleFile extension."""
+"""Thin orchestration: existing Scrapy, Chrome CDP and SingleFile extension."""
 import asyncio
 from dataclasses import asdict
 from pathlib import Path

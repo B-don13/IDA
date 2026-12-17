@@ -119,7 +119,7 @@ class App:
             url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
             self.scope.set(scope);ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        self.status.set("Discovering through Crawl4AI…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[]
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[]
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set)
             self.events.put(("discovered",pages,issues))

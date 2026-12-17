@@ -20,6 +20,7 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m pip install --disable-pip-version-check -r phase1/requirements.txt
+          python -m pip install Pillow
           python -m playwright install chromium
       - run: python -m research.phase1_desktop_integration
       - uses: actions/upload-artifact@v4

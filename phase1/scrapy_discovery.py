@@ -4,7 +4,7 @@ Scrapy owns all frontier scheduling, recursion, duplicate detection, scope,
 depth and page limits. Playwright supplies rendered HTML from the already
 authorized browser, one temporary tab per request. No custom crawler.
 """
-import argparse, asyncio, json, os, re, sys
+import argparse, asyncio, json, os, re, sys, threading
 from urllib.parse import urlsplit
 from scrapy import signals
 from scrapy.crawler import CrawlerProcess
@@ -17,36 +17,49 @@ from twisted.internet.threads import deferToThread
 class ExistingBrowserMiddleware:
     @classmethod
     def from_crawler(cls,crawler):
-        return cls(crawler.settings.get("IDA_BROWSER_ENDPOINT"),crawler.settings.get("IDA_SCOPE"))
+        obj=cls(crawler.settings.get("IDA_BROWSER_ENDPOINT"),crawler.settings.get("IDA_SCOPE"))
+        crawler.signals.connect(obj.close,signal=signals.spider_closed)
+        return obj
     def __init__(self,endpoint,scope):
         self.endpoint=endpoint
         self.scope=scope.rstrip("/")
+        self.loop=None; self.thread=None; self.pw=None; self.browser=None
     def process_request(self,request,spider):
         return deferToThread(self.render,request)
     def render(self,request):
-        # Twisted uses SelectorEventLoop on Windows. Playwright requires
-        # subprocess support; give it its own Proactor loop in this worker.
-        loop=asyncio.ProactorEventLoop() if os.name=="nt" else asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(self.render_async(request))
-        finally:
-            loop.run_until_complete(loop.shutdown_asyncgens())
-            loop.close()
+        # One Playwright connection per discovery, on its own subprocess-capable loop.
+        if self.loop is None:
+            self.loop=asyncio.ProactorEventLoop() if os.name=="nt" else asyncio.new_event_loop()
+            self.thread=threading.Thread(target=self.loop.run_forever,daemon=True)
+            self.thread.start()
+        return asyncio.run_coroutine_threadsafe(self.render_async(request),self.loop).result()
     async def render_async(self,request):
         from playwright.async_api import async_playwright
-        async with async_playwright() as pw:
-            b=await pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
-            context=b.contexts[0]
-            page=await context.new_page()
-            try:
-                response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
-                await page.wait_for_timeout(500)
-                if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
-                    raise IgnoreRequest("Redirected outside requested scope: "+page.url)
-                if response is None:raise IgnoreRequest("No response")
-                return HtmlResponse(url=page.url,status=response.status,body=(await page.content()).encode("utf-8"),encoding="utf-8",request=request)
+        if self.browser is None or not self.browser.is_connected():
+            if self.pw is not None:await self.pw.stop()
+            self.pw=await async_playwright().start()
+            self.browser=await self.pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
+        context=self.browser.contexts[0]
+        page=await context.new_page()
+        try:
+            response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
+            await page.wait_for_timeout(500)
+            if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
+                raise IgnoreRequest("Redirected outside requested scope: "+page.url)
+            if response is None:raise IgnoreRequest("No response")
+            return HtmlResponse(url=page.url,status=response.status,body=(await page.content()).encode("utf-8"),encoding="utf-8",request=request)
+        finally:
+            await page.close()
+    def close(self,spider,reason):
+        if self.loop is not None:
+            async def disconnect():
+                if self.pw is not None:await self.pw.stop()
+                await self.loop.shutdown_asyncgens()
+            try:asyncio.run_coroutine_threadsafe(disconnect(),self.loop).result(timeout=20)
             finally:
-                await page.close()
+                self.loop.call_soon_threadsafe(self.loop.stop)
+                self.thread.join(timeout=5)
+                if not self.thread.is_alive():self.loop.close()
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"

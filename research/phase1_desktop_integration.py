@@ -142,6 +142,11 @@ try:
         record("retry",{"status":app.status.get(),"rows":app.row_status,"saved":len(app.done)})
         assert len(app.done)==3
         assert len(list((ROOT/"outputs").rglob("*.html")))==3
+        app.select(True)
+        app.acquire_btn.invoke();pump(140)
+        record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
+        assert len(app.done)==6
+        assert len(list((ROOT/"outputs").rglob("*.html")))==6
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0];offline=b.new_context(offline=True);checks=[]
         for saved in (ROOT/"outputs").rglob("*.html"):
             q=offline.new_page();q.goto(saved.as_uri())
