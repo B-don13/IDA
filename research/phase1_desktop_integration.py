@@ -359,6 +359,20 @@ try:
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
         record("public_website",{"discovered":7,"html":2,"files":4,"media":1,"caption":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
+        # The PDF adapter must run independently of an installed SingleFile bridge.
+        # The source/extension metadata comes from native Playwright observations.
+        import phase1.controller as app_controller
+        from phase1.metadata import plan_paths
+        file_only=next(p for p in app.pages if p.url.endswith("/public/opaque-document"))
+        invalid_bridge=app_controller.BRIDGE_ID
+        app_controller.BRIDGE_ID="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        try:
+            file_results=app_controller.capture([file_only],plan_paths([file_only]),ROOT/"original_only",ep)
+        finally:app_controller.BRIDGE_ID=invalid_bridge
+        exact=list((ROOT/"original_only").rglob("*.pdf"))
+        assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        assert file_results[0][0] is True
+        record("file_only_without_singlefile",{"exact":True,"bytes":len(exact[0].read_bytes())})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
