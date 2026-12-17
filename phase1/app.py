@@ -261,10 +261,13 @@ class App:
             index=int(i)
             messagebox.showinfo("Page details",self.pages[index].url+"\n\nOutput: "+str(self.paths[index])+"\n\n"+self.row_status.get(index,"Ready"))
     def refresh(self):
+        naming_error=None
         try:
             planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get())
         except ValueError as exc:
-            self.status.set(str(exc));planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+            naming_error=str(exc)
+            self.status.set(naming_error+"; rediscover after configuring the metadata field.")
+            planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
         if hasattr(self,"group_box"):
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
@@ -275,7 +278,7 @@ class App:
             self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",("[File] " if p.kind=="file" else "[Media] " if p.kind=="media" else "")+(p.heading or p.title),str(path),self.row_status.get(i,"Ready")))
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
         fresh=self.inventory_key==self.input_key()
-        self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])
+        self.acquire_btn.state(["!disabled"] if fresh and not self.active and not naming_error and self.selected-self.done else ["disabled"])
         for widget in (self.url_entry,self.scope_entry,self.auto_btn):widget.state(["disabled"] if self.active else ["!disabled"])
         for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
         self.retry_discover_btn.state(["!disabled"] if fresh and not self.active and self.failure_seeds() else ["disabled"])

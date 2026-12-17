@@ -218,10 +218,11 @@ try:
         app.custom_selectors={"Topic":".unit h3"}
         app.name_template.set("{Topic} - {Heading}")
         app.folder_template.set("{Course}/{Section}")
-        assert len(app.paths)==TOTAL and all("Fictional Course" in str(path) for path in app.paths)
+        assert len(app.paths)==TOTAL and "Unknown metadata field: Topic" in app.status.get()
+        assert app.acquire_btn.instate(["disabled"])
         selected=app.pages[0]
         assert selected.custom=={}  # Config update requires a new discovery, not stale metadata.
-        record("compound_template_preview",str(app.paths[0]))
+        record("template_requires_rediscovery",{"acquire_disabled":True,"status":app.status.get()})
         app.name_template.set("");app.folder_template.set("");app.custom_selectors={};root.update()
         assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
         app.scope.set(origin+section_path(2)+"/")
