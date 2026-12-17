@@ -1,0 +1,152 @@
+import html, json, os, struct, threading, time, urllib.request, zipfile, io, tempfile, subprocess, tkinter as tk
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+from phase1.app import App
+from phase1.controller import BRIDGE_ID
+# Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
+# runtime-inserted links and a srcdoc frame. No WGU data or real login.
+N=6
+fail_six=False
+def path(i): return f"/learning/course/fictional/section-{(i-1)//2+1}/unit-{i}"
+EXPECTED={path(i):i for i in range(1,N+1)}
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def send(self,status,body,typ="text/html",headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type",typ)
+        self.send_header("Content-Length",str(len(body.encode())))
+        for k,v in headers: self.send_header(k,v)
+        self.end_headers(); self.wfile.write(body.encode())
+    def do_GET(self):
+        p=urlsplit(self.path).path
+        if p=="/signin":
+            return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
+        if p=="/unrelated":
+            return self.send(200,"<h1>Outside book</h1>")
+        if p=="/image.svg":
+            return self.send(200,'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="blue"/></svg>',"image/svg+xml")
+        if "fixture_session=authorized" not in self.headers.get("Cookie",""):
+            return self.send(302,"",headers=[("Location","/signin")])
+        if p in ("/learning/course/fictional/first","/learning/course/fictional/last"):
+            return self.send(302,"",headers=[("Location",path(1 if p.endswith("first") else N))])
+        if p not in EXPECTED: return self.send(404,"<h1>Missing</h1>")
+        i=EXPECTED[p]; sec=(i-1)//2+1
+        prev=f'<a href="{path(i-1)}">Previous</a>' if i>1 else ""
+        nxt=f'<a href="{path(i+1)}">Next</a>' if i<N else ""
+        # One hop exists only after a dynamic DOM update.
+        if i==3:
+            nxt=f'<span id="nav"></span><script>setTimeout(()=>document.querySelector("#nav").innerHTML={json.dumps(nxt)},100)</script>'
+        frame=html.escape(f'<html><body><h2>Offline lesson {i}</h2><img src="{origin}/image.svg"><p>Frame content {i}</p></body></html>',quote=True)
+        return self.send(200,f'''<!doctype html><html><head><title>Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX</title>
+        <link rel="canonical" href="{origin}{p}"><style>body{{color:rgb(12,34,56)}}</style></head>
+        <body><div class="unit"><h3>Unit {i} - Actual heading{(" changed" if i==6 and fail_six else "")}</h3><span class="section">Section {sec}</span></div>
+        <iframe id="unit-iframe" srcdoc="{frame}"></iframe><img src="/image.svg">
+        {prev}{nxt}<a href="/learning/course/fictional/first">First</a><a href="/learning/course/fictional/last">Last</a>
+        <a href="/unrelated">Unrelated</a></body></html>''')
+    def do_POST(self):
+        self.send(302,"",headers=[("Set-Cookie","fixture_session=authorized; Path=/; HttpOnly"),("Location",path(3))])
+server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+origin=f"http://127.0.0.1:{server.server_port}"
+threading.Thread(target=server.serve_forever,daemon=True).start()
+
+ROOT=Path(os.environ["RUNNER_TEMP"])/"phase1-ui-evidence";ROOT.mkdir(exist_ok=True)
+report={}
+def record(k,v):
+    report[k]=v;print("UI_CASE",k,json.dumps(v),flush=True)
+    (ROOT/"report.json").write_text(json.dumps(report,indent=2),encoding="utf8")
+url="https://clients2.google.com/service/update2/crx?response=redirect&prodversion=150.0.0.0&acceptformat=crx3&x=id%3Dmpiodijhokgodhhofbcjdecpffjipkle%26uc"
+with urllib.request.urlopen(url,timeout=60) as r: crx=r.read()
+assert crx[:4]==b"Cr24" and struct.unpack_from("<I",crx,4)[0]==3
+sf=ROOT/"singlefile";sf.mkdir(exist_ok=True)
+with zipfile.ZipFile(io.BytesIO(crx[12+struct.unpack_from("<I",crx,8)[0]:])) as z:
+    for name in z.namelist():
+        if not name.startswith("_metadata/"):z.extract(name,sf)
+record("singlefile_version",json.loads((sf/"manifest.json").read_text(encoding="utf8"))["version"])
+connector=Path("phase1/bridge").resolve()
+profile=Path(tempfile.mkdtemp())/"chrome"
+proc=None;root=None
+try:
+    with sync_playwright() as pw:
+        proc=subprocess.Popen([pw.chromium.executable_path,"--headless=new",f"--user-data-dir={profile}","--remote-debugging-port=0","--no-first-run",f"--disable-extensions-except={sf},{connector}",f"--load-extension={sf},{connector}","about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if (profile/"DevToolsActivePort").exists():break
+            if proc.poll() is not None:raise RuntimeError("Chrome exited")
+            time.sleep(.2)
+        port,devpath=(profile/"DevToolsActivePort").read_text().splitlines()[:2]
+        ep=f"ws://127.0.0.1:{port}{devpath}"
+        b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
+        sf_id=None
+        for _ in range(150):
+            for w in ctx.service_workers:
+                try:
+                    if w.evaluate("chrome.runtime.getManifest().name")=="SingleFile":sf_id=w.url.split("/")[2]
+                except Exception:pass
+            if sf_id:break
+            ctx.pages[0].wait_for_timeout(200)
+        assert sf_id,"SingleFile service worker missing"
+        page=ctx.new_page();page.goto(origin+path(3));page.get_by_role("button",name="Sign in").click();page.wait_for_url(origin+path(3))
+        assert page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading"
+        # Invoke the actual desktop controls; only browser connection and unpacked
+        # test extension ID differ from production. No test doubles.
+        root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"))
+        root.update()
+        def pump(maxwait):
+            until=time.monotonic()+maxwait
+            while app.active and time.monotonic()<until:
+                root.update()
+                for p in ctx.pages:
+                    if "externalCaptureRequestId" in p.url:
+                        try:
+                            approval=p.locator("#externalCaptureApproveButton")
+                            if approval.is_visible():approval.click(timeout=3000)
+                        except Exception:pass
+                time.sleep(.1)
+            root.update()
+            if app.active:raise TimeoutError(app.status.get())
+        app.discover_btn.invoke();pump(120)
+        record("discovery",{"status":app.status.get(),"pages":len(app.pages),"urls":[p.url for p in app.pages],"paths":[str(p) for p in app.paths]})
+        expected={origin+p for p in EXPECTED}
+        assert {p.url for p in app.pages}==expected
+        app.selected={i for i,p in enumerate(app.pages) if EXPECTED[urlsplit(p.url).path] in (1,3,6)}
+        app.refresh()
+        # Force a mismatch on one selected lesson. Actual SingleFile capture must
+        # reject it; retry after restoring it must not overwrite earlier successes.
+        fail_six=True
+        app.acquire_btn.invoke();pump(140)
+        record("first_acquisition",{"status":app.status.get(),"rows":app.row_status,"saved":len(app.done)})
+        assert len(app.done)==2
+        fail_six=False
+        app.retry_btn.invoke();pump(100)
+        record("retry",{"status":app.status.get(),"rows":app.row_status,"saved":len(app.done)})
+        assert len(app.done)==3
+        assert len(list((ROOT/"outputs").rglob("*.html")))==3
+        offline=b.new_context(offline=True);checks=[]
+        for saved in (ROOT/"outputs").rglob("*.html"):
+            q=offline.new_page();q.goto(saved.as_uri())
+            h=q.locator(".unit h3").inner_text()
+            f=q.frame_locator("#unit-iframe")
+            checks.append({"file":str(saved.relative_to(ROOT)),"heading":h,"frame":f.locator("h2").inner_text(timeout=5000),"image":f.locator("img").evaluate("(i)=>i.complete&&i.naturalWidth>0"),"css":q.locator("body").evaluate("(e)=>getComputedStyle(e).color")})
+            q.close()
+        offline.close();record("offline",checks)
+        assert all(x["image"] and x["css"]=="rgb(12, 34, 56)" and x["frame"].startswith("Offline lesson") for x in checks)
+        page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
+        try:
+            from PIL import ImageGrab
+            root.update_idletasks()
+            x,y=root.winfo_rootx(),root.winfo_rooty()
+            ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"desktop.png")
+        except Exception as exc:record("screenshot_unavailable",str(exc))
+        record("result","PASS actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture")
+except Exception as e:
+    record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
+finally:
+    if root:root.destroy()
+    if proc:
+        proc.terminate()
+        try:proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+    server.shutdown()
