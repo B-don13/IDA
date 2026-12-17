@@ -187,7 +187,11 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
                     if p.kind=="media":
                         progress(i,"Acquiring supported non-DRM media using yt-dlp")
-                        result=acquire_stream(p.url,dest,progress=lambda msg:progress(i,msg),stopped=stopped)
+                        # Native cookie scoping: only the browser cookies applicable
+                        # to this media origin are handed to the selected engine.
+                        cookies=context.cookies([p.url])
+                        result=acquire_stream(p.url,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
+                                              browser_cookies=cookies,http_headers={"Referer":p.source_page} if p.source_page else None)
                         diagnostic({"event":"media_acquired","url":p.url,**result,"source":p.source_page,
                                     "duration_ms":round((time.monotonic()-capture_started)*1000)})
                         try:output_receipt.record(rel,p)

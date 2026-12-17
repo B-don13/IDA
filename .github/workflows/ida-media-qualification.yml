@@ -1,7 +1,7 @@
 name: IDA non-DRM media specialist qualification
 on:
   push:
-    branches: [research/phase1-scrapy-qualification]
+    branches: [research/phase1-scrapy-qualification, research/observed-resources]
     paths:
       - 'research/ida_media_qualification.py'
       - '.github/workflows/ida-media-qualification.yml'
@@ -19,5 +19,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install yt-dlp==2026.12.12 imageio-ffmpeg==0.6.0
+      - run: python -m pip install -r phase1/requirements.txt
       - run: python -m research.ida_media_qualification

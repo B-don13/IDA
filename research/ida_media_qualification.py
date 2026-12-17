@@ -5,6 +5,7 @@ from pathlib import Path
 import json,subprocess,tempfile,threading
 import imageio_ffmpeg
 from yt_dlp import YoutubeDL
+from phase1.media import acquire_stream
 
 ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
 root=Path(tempfile.mkdtemp(prefix="ida-media-"))
@@ -26,6 +27,12 @@ run("-f","lavfi","-i","sine=frequency=880:sample_rate=44100",
 (source/"captions.vtt").write_text("WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic authorized caption.\n",encoding="utf8")
 class Handler(SimpleHTTPRequestHandler):
     def log_message(self,*args):pass
+    def do_GET(self):
+        if self.path.startswith("/protected/hls/"):
+            if "ida_session=allowed" not in self.headers.get("Cookie",""):
+                self.send_response(403);self.end_headers();return
+            self.path=self.path.replace("/protected/hls/","/hls/",1)
+        return super().do_GET()
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=str(source)))
 threading.Thread(target=server.serve_forever,daemon=True).start()
 origin=f"http://127.0.0.1:{server.server_port}"
@@ -50,6 +57,18 @@ try:
         report[label]={"name":media[0].name,"size":media[0].stat().st_size,
             "audio":True,"video":"Video:" in details,"completed":"finished" in progress}
         assert report[label]["completed"] and media[0].stat().st_size>2000
+    protected_dest=dest/"protected-stream.mp4"
+    acquired=acquire_stream(
+        f"{origin}/protected/hls/index.m3u8",protected_dest,
+        browser_cookies=[{"name":"ida_session","value":"allowed","domain":"127.0.0.1",
+                          "path":"/protected","expires":-1,"secure":False,"httpOnly":True}])
+    assert protected_dest.exists() and protected_dest.stat().st_size>2000
+    assert acquired["audio"] and acquired["assembled"]
+    verify=subprocess.run([ffmpeg,"-hide_banner","-i",str(protected_dest),"-f","null","-"],
+                          capture_output=True,text=True)
+    assert verify.returncode==0 and "Duration:" in verify.stderr
+    report["authenticated_cookie_handoff"]={"native_cookie_scope":True,"decoded":True,
+                                              "bytes":protected_dest.stat().st_size}
     caption=(source/"captions.vtt").read_text(encoding="utf8")
     assert caption.startswith("WEBVTT") and "Synthetic authorized caption" in caption
     report["caption_source"]={"format":"vtt","available":True}

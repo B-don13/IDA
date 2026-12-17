@@ -5,11 +5,37 @@ IDA only selects an existing specialist, validates its finished output, and
 promotes it to the user's ordinary destination without overwriting files.
 """
 import os,subprocess,tempfile
+from urllib.parse import urlsplit
 from pathlib import Path
 from yt_dlp import YoutubeDL
 import imageio_ffmpeg
 
-def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,http_headers=None):
+def write_session_cookiefile(destination,cookies):
+    """Only cookies already scoped by Playwright to the requested URL.
+
+    yt-dlp uses its native Netscape cookie jar for domain/path handling and
+    segment requests; never inject a globally forwarded Cookie header.
+    """
+    destination=Path(destination)
+    lines=["# Netscape HTTP Cookie File"]
+    for c in cookies or []:
+        domain=str(c.get("domain","")).strip()
+        path=str(c.get("path","/")).strip()
+        name=str(c.get("name",""))
+        value=str(c.get("value",""))
+        if not domain or not name or any(x in domain+path+name+value for x in "\t\r\n"):
+            continue
+        expiry=int(c.get("expires",-1))
+        secure="TRUE" if c.get("secure") else "FALSE"
+        includes_subdomains="TRUE" if domain.startswith(".") else "FALSE"
+        hostname=domain
+        if c.get("httpOnly"):hostname="#HttpOnly_"+domain
+        lines.append("\t".join((hostname,includes_subdomains,path or "/",secure,
+                                 str(max(expiry,0)),name,value)))
+    destination.write_text("\n".join(lines)+"\n",encoding="utf-8")
+    return destination
+
+def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,http_headers=None,browser_cookies=None):
     dest=Path(dest)
     dest.parent.mkdir(parents=True,exist_ok=True)
     ffmpeg=Path(imageio_ffmpeg.get_ffmpeg_exe())
@@ -28,6 +54,8 @@ def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,ht
                   "merge_output_format":"mp4",
                   "progress_hooks":[hook]}
         if http_headers:settings["http_headers"]=http_headers
+        if browser_cookies:
+            settings["cookiefile"]=str(write_session_cookiefile(folder/"session.cookies",browser_cookies))
         with YoutubeDL(settings) as ydl:
             ydl.extract_info(url,download=True)
         candidates=[p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in (".mp4",".m4a",".mp3",".webm",".aac",".mkv")]
