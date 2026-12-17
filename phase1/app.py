@@ -1,5 +1,7 @@
 """IDA desktop controller. Discovery and HTML capture are external engines."""
-import queue, threading, tkinter as tk
+import queue, threading, tkinter as tk, json, re
+from dataclasses import asdict
+from . import __version__
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 from .controller import browser_endpoint,default_scope,discover,capture
@@ -10,6 +12,7 @@ class App:
         self.root=root;root.title("IDA — Website acquisition");root.geometry("1120x670");root.minsize(840,540)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
+        self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[]
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
@@ -28,29 +31,32 @@ class App:
         ttk.Label(form,text="Website address").grid(row=0,column=0,sticky="w",pady=4)
         self.url_entry=ttk.Entry(form,textvariable=self.url);self.url_entry.grid(row=0,column=1,sticky="ew",padx=8)
         self.discover_btn=ttk.Button(form,text="Discover pages",style="Primary.TButton",command=self.start_discover);self.discover_btn.grid(row=0,column=2,sticky="ew")
-        ttk.Label(form,text="Scope (optional)").grid(row=1,column=0,sticky="w",pady=4)
-        ttk.Entry(form,textvariable=self.scope).grid(row=1,column=1,sticky="ew",padx=8)
-        ttk.Button(form,text="Use website scope",command=lambda:self.set_scope()).grid(row=1,column=2,sticky="ew")
+        ttk.Label(form,text="Scope (blank = automatic)").grid(row=1,column=0,sticky="w",pady=4)
+        self.scope_entry=ttk.Entry(form,textvariable=self.scope);self.scope_entry.grid(row=1,column=1,sticky="ew",padx=8)
+        ttk.Button(form,text="Automatic scope",command=lambda:self.scope.set("")).grid(row=1,column=2,sticky="ew")
         ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
-        ttk.Entry(form,textvariable=self.destination).grid(row=2,column=1,sticky="ew",padx=8)
-        ttk.Button(form,text="Browse…",command=self.choose_dir).grid(row=2,column=2,sticky="ew")
+        self.dest_entry=ttk.Entry(form,textvariable=self.destination);self.dest_entry.grid(row=2,column=1,sticky="ew",padx=8)
+        self.browse_btn=ttk.Button(form,text="Browse…",command=self.choose_dir);self.browse_btn.grid(row=2,column=2,sticky="ew")
         options=ttk.Frame(body);options.pack(fill="x",pady=12)
         ttk.Label(options,text="File name:").pack(side="left")
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
-        ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh).pack(side="left",padx=8)
+        self.section_check=ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh);self.section_check.pack(side="left",padx=8)
+        self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn]
         ttk.Button(options,text="Select all",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(options,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
         self.group=tk.StringVar()
         self.group_box=ttk.Combobox(options,textvariable=self.group,width=28,state="readonly")
         self.group_box.pack(side="left",padx=5)
         ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
-        ttk.Button(options,text="Discovery details",command=self.show_issues).pack(side="right",padx=6)
+        ttk.Button(options,text="Report…",command=self.export_report).pack(side="right",padx=4)
+        ttk.Button(options,text="Details",command=self.show_issues).pack(side="right",padx=4)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(grid,columns=("selected","heading","path","status"),show="headings",selectmode="none")
-        for col,label,width in [("selected","Save",55),("heading","Page",310),("path","Output file (preview)",445),("status","Status",160)]:
+        for col,label,width in [("selected","Save",55),("heading","Page",310),("path","Output file (preview)",445),("status","Status",300)]:
             self.tree.heading(col,text=label);self.tree.column(col,width=width,stretch=col in ("heading","path"))
         v=ttk.Scrollbar(grid,orient="vertical",command=self.tree.yview);self.tree.configure(yscrollcommand=v.set)
-        self.tree.pack(side="left",fill="both",expand=True);v.pack(side="right",fill="y")
+        h=ttk.Scrollbar(grid,orient="horizontal",command=self.tree.xview);self.tree.configure(xscrollcommand=h.set)
+        h.pack(side="bottom",fill="x");v.pack(side="right",fill="y");self.tree.pack(side="left",fill="both",expand=True)
         self.tree.bind("<Button-1>",self.toggle)
         self.tree.bind("<Double-1>",self.detail)
         self.row_status={};self.discovery_issues=[]
@@ -59,10 +65,30 @@ class App:
         self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.stop_event.set);self.stop_btn.pack(side="right",padx=6)
         ttk.Label(footer,textvariable=self.status,wraplength=540).pack(side="left",fill="x",expand=True)
+        self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
         self.root.after(100,self.poll);self.refresh()
     def set_scope(self):
         try:self.scope.set(default_scope(self.url.get().strip()))
         except ValueError as e:messagebox.showerror("Address",str(e))
+    def input_key(self):
+        url=self.url.get().strip()
+        try:scope=self.scope.get().strip() or default_scope(url)
+        except ValueError:scope=""
+        return (url,scope)
+    def inputs_changed(self,*args):
+        if self.pages and self.inventory_key!=self.input_key():
+            self.status.set("Address or scope changed. Discover again before acquisition.")
+            self.refresh()
+    def report_data(self):
+        return {"version":__version__,"address":self.url.get(),"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+    def export_report(self):
+        p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
+        if p:
+            try:
+                data=json.dumps(self.report_data(),ensure_ascii=False,indent=2)
+                data=re.sub(r"(https?://[^\s\"<>?]+)\?[^\s\"<>]+",r"\1?[redacted]",data)
+                Path(p).write_text(data,encoding="utf-8")
+            except OSError as e:messagebox.showerror("Report",str(e))
     def choose_dir(self):
         p=filedialog.askdirectory(initialdir=self.destination.get())
         if p:self.destination.set(p)
@@ -75,15 +101,14 @@ class App:
         self.selected.update(i for i,p in enumerate(self.paths) if str(p.parent)==folder)
         self.refresh()
     def show_issues(self):
-        if not self.discovery_issues:
-            messagebox.showinfo("Discovery details","No reported discovery errors.");return
+        summary=f"{len(self.pages)} discovered, {len(self.done)} saved. Scope: {self.input_key()[1]}\nNo reported errors does not establish full coverage.\n\n"
         win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
         field=tk.Text(win,wrap="word");field.pack(fill="both",expand=True,padx=8,pady=8)
-        field.insert("1.0","\n\n".join(self.discovery_issues));field.configure(state="disabled")
+        field.insert("1.0",summary+"\n\n".join(self.discovery_issues+self.operation_errors+[f"{self.pages[i].heading}: {s}" for i,s in self.row_status.items()]));field.configure(state="disabled")
     def toggle(self,e):
         if self.active:return
         i=self.tree.identify_row(e.y)
-        if i:
+        if i and self.tree.identify_column(e.x)=="#1":
             index=int(i)
             if index in self.selected:self.selected.remove(index)
             else:self.selected.add(index)
@@ -103,8 +128,11 @@ class App:
         for i,(p,path) in enumerate(zip(self.pages,self.paths)):
             self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",p.heading or p.title,str(path),self.row_status.get(i,"Ready")))
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
-        self.acquire_btn.state(["!disabled"] if not self.active and self.selected-self.done else ["disabled"])
-        self.retry_btn.state(["!disabled"] if not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
+        fresh=self.inventory_key==self.input_key()
+        self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])
+        for widget in (self.url_entry,self.scope_entry):widget.state(["disabled"] if self.active else ["!disabled"])
+        for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
+        self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
     def launch(self,work):
         self.active=True;self.stop_event.clear();self.refresh()
@@ -117,15 +145,15 @@ class App:
         if self.active:return
         try:
             url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
-            self.scope.set(scope);ep=self.endpoint_override or browser_endpoint()
+            ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[]
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.inventory_key=(url,scope)
         def work():
-            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set)
+            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)))
             self.events.put(("discovered",pages,issues))
         self.launch(work)
     def start_capture(self,retry=False):
-        if self.active:return
+        if self.active or self.inventory_key!=self.input_key():return
         try:ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
         ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
@@ -135,7 +163,7 @@ class App:
         pages=[self.pages[i] for i in ids];paths=[self.paths[i] for i in ids]
         self.status.set(f"Acquiring {len(ids)} selected pages…")
         def work():
-            r=capture(pages,paths,folder,ep,lambda i,s:self.events.put(("row",ids[i],s)),self.stop_event.is_set,sf_id=getattr(self,"sf_id_override",None) or "mpiodijhokgodhhofbcjdecpffjipkle")
+            r=capture(pages,paths,folder,ep,lambda i,s:self.events.put(("row",ids[i],s)),self.stop_event.is_set,sf_id=getattr(self,"sf_id_override",None) or "mpiodijhokgodhhofbcjdecpffjipkle",diagnostic=lambda d:self.events.put(("diagnostic",d)))
             self.events.put(("captured",ids,r))
         self.launch(work)
     def poll(self):
@@ -152,7 +180,8 @@ class App:
                     for i,(ok,msg) in e[2].items():
                         if ok:self.done.add(e[1][i])
                     ok=sum(v[0] for v in e[2].values());self.status.set(f"{ok} saved; {len(e[2])-ok} failed; {len(e[1])-len(e[2])} not attempted.")
-                elif kind=="error":self.status.set(e[1])
+                elif kind=="diagnostic":self.diagnostics.append(e[1])
+                elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()
         except queue.Empty:pass
         self.root.after(100,self.poll)

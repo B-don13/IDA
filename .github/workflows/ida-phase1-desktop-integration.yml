@@ -8,7 +8,7 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     env:
       PYTHONUTF8: '1'
     steps:
@@ -29,5 +29,6 @@ jobs:
           name: phase1-desktop-evidence
           path: |
             ${{ runner.temp }}/phase1-ui-evidence/report.json
+            ${{ runner.temp }}/phase1-ui-evidence/diagnostics.json
             ${{ runner.temp }}/phase1-ui-evidence/outputs
             ${{ runner.temp }}/phase1-ui-evidence/desktop.png

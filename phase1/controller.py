@@ -6,6 +6,7 @@ import os, re, time, tempfile, uuid, subprocess, sys, json
 from urllib.parse import urlsplit
 from lxml import html
 from .metadata import extract, plan_paths
+from .readiness import wait_sync, lesson_route, textbook_route
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
 
@@ -30,7 +31,7 @@ def inside(url,scope):
     base=s.path.rstrip("/")
     return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
     pages={};issues=[];done=False;diagnostics=[]
@@ -47,12 +48,19 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                     d=html.fromstring(r["html"])
                     if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                         raise ValueError("Unavailable or unsuitable rendered page")
+                    if lesson_route(r["url"]) and not p.wgu:
+                        raise ValueError("Textbook lesson metadata incomplete: "+r["url"]+"; title="+p.title)
+                    if textbook_route(r["url"]) and not p.wgu:
+                        issues.append("Navigation page excluded from textbook output: "+r["url"])
+                        continue
                     pages.setdefault(p.url,p)
+                    diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
                     progress(f"Discovered {len(pages)} unique pages")
                 elif prefix=="IDA_ISSUE":issues.append(data)
                 elif prefix=="IDA_DONE":
                     done=True
                     summary=json.loads(data)
+                    diagnostic({"event":"crawler_summary",**summary})
                     reason=summary.get("reason")
                     if not pages:issues.append(str(summary))
                     if reason!="finished":issues.append("Crawler stopped: "+str(reason))
@@ -60,13 +68,15 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
     if not pages:issues.extend(diagnostics)
+    diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code})
     return list(pages.values()),issues
 
 def verify(content,p):
     d=html.fromstring(content)
     captured=extract(content,p.url)
     if d.xpath('//input[@type="password"]'):raise ValueError("Capture appears to be a login page")
-    if p.heading and captured.heading!=p.heading:raise ValueError("Captured heading differs from discovery")
+    if p.wgu and not captured.wgu:raise ValueError("Captured textbook metadata incomplete")
+    if p.heading and captured.heading!=p.heading:raise ValueError(f"Captured heading differs from discovery: expected {p.heading!r}, captured {captured.heading!r}")
     if p.title and captured.title!=p.title:raise ValueError("Captured title differs from discovery")
     if p.wgu:
         frame=d.xpath('string(//iframe[@id="unit-iframe"]/@srcdoc)')
@@ -76,7 +86,7 @@ def verify(content,p):
             raise ValueError("Embedded lesson is empty or a login form")
     return True
 
-def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=lambda:False,sf_id=SINGLEFILE_ID,timeout=240):
+def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=lambda:False,sf_id=SINGLEFILE_ID,timeout=240,diagnostic=lambda d:None):
     from playwright.sync_api import sync_playwright
     results={}
     folder=Path(folder)
@@ -101,8 +111,12 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     page.goto(marker)
                     tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
                     page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
-                    page.wait_for_timeout(900)
+                    wait_sync(page,p.url)
                     if not inside(page.url,default_scope(p.url)):raise RuntimeError("Redirected outside course/site")
+                    current=extract(page.content(),page.url)
+                    if p.wgu and not current.wgu:raise ValueError("Rendered textbook metadata incomplete before capture")
+                    if current.url!=p.url or current.heading!=p.heading or current.title!=p.title:
+                        raise ValueError(f"Rendered page changed since discovery: expected {p.heading!r}, observed {current.heading!r}; rediscover if the change persists")
                     progress(i,"SingleFile capturing (approve permission in Chrome if prompted)")
                     bridge.evaluate("([tabId,id])=>{window.idaCapture(tabId,id);}",[tab_id,sf_id])
                     deadline=time.monotonic()+timeout
@@ -114,6 +128,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     receipt=bridge.evaluate("window.idaReceipt")
                     if not receipt["ok"]:raise RuntimeError(receipt["error"])
                     content=receipt["value"]["content"]
+                    diagnostic({"event":"singlefile_returned","url":p.url,"bytes":len(content.encode("utf-8")),"heading":extract(content,p.url).heading})
                     verify(content,p)
                     dest.parent.mkdir(parents=True,exist_ok=True)
                     # Stage verified bytes, then move without overwriting any existing file.
@@ -126,6 +141,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         Path(tmp).unlink(missing_ok=True)
                     results[i]=(True,str(dest));progress(i,"Saved")
                 except Exception as exc:
+                    diagnostic({"event":"capture_failed","url":p.url,"error":str(exc)})
                     results[i]=(False,str(exc));progress(i,f"Failed: {exc}")
                 finally:
                     if page:

@@ -35,16 +35,21 @@ class Handler(BaseHTTPRequestHandler):
         i=EXPECTED[p]; sec=(i-1)//2+1
         prev=f'<a href="{path(i-1)}">Previous</a>' if i>1 else ""
         nxt=f'<a href="{path(i+1)}">Next</a>' if i<N else ""
-        # One hop exists only after a dynamic DOM update.
-        if i==3:
-            nxt=f'<span id="nav"></span><script>setTimeout(()=>document.querySelector("#nav").innerHTML={json.dumps(nxt)},100)</script>'
+        # A realistic shell: title, metadata, navigation and frame are loaded
+        # at distinct times, all slower than the old 500/900ms fixed waits.
         frame=html.escape(f'<html><body><h2>Offline lesson {i}</h2><img src="{origin}/image.svg"><p>Frame content {i}</p></body></html>',quote=True)
-        return self.send(200,f'''<!doctype html><html><head><title>Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX</title>
+        heading=f'Unit {i} - Actual heading'+(" changed" if i==6 and fail_six else "")
+        title=f'Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX'
+        unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
+        navigation=prev+nxt+'<a href="/learning/course/fictional/first">First</a><a href="/learning/course/fictional/last">Last</a><a href="/unrelated">Unrelated</a>'
+        return self.send(200,f'''<!doctype html><html><head><title>Course |</title>
         <link rel="canonical" href="{origin}{p}"><style>body{{color:rgb(12,34,56)}}</style></head>
-        <body><div class="unit"><h3>Unit {i} - Actual heading{(" changed" if i==6 and fail_six else "")}</h3><span class="section">Section {sec}</span></div>
-        <iframe id="unit-iframe" srcdoc="{frame}"></iframe><img src="/image.svg">
-        {prev}{nxt}<a href="/learning/course/fictional/first">First</a><a href="/learning/course/fictional/last">Last</a>
-        <a href="/unrelated">Unrelated</a></body></html>''')
+        <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
+        <img src="/image.svg"><script>
+        setTimeout(()=>{{document.title={json.dumps(title)};document.querySelector("#unit").innerHTML={json.dumps(unit)};}},1300);
+        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(navigation)};}},2100);
+        setTimeout(()=>{{document.querySelector("#frame").innerHTML={json.dumps('<iframe id="unit-iframe" srcdoc="'+frame+'"></iframe>')};}},2800);
+        </script></body></html>''')
     def do_POST(self):
         self.send(302,"",headers=[("Set-Cookie","fixture_session=authorized; Path=/; HttpOnly"),("Location",path(3))])
 server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
@@ -87,6 +92,8 @@ try:
             ctx.pages[0].wait_for_timeout(200)
         assert sf_id,"SingleFile service worker missing"
         page=ctx.new_page();page.goto(origin+path(3));page.get_by_role("button",name="Sign in").click();page.wait_for_url(origin+path(3))
+        page.locator(".unit h3").wait_for(timeout=10000)
+        page.frame_locator("#unit-iframe").locator("h2").wait_for(timeout=10000)
         assert page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading"
         # Invoke the actual desktop controls; only browser connection and unpacked
         # test extension ID differ from production. No test doubles.
@@ -121,7 +128,16 @@ try:
                 time.sleep(.1)
             root.update()
             if app.active:raise TimeoutError(app.status.get())
+        app.discover_btn.invoke();pump(180)
+        assert app.scope.get()==""
+        app.scope.set(origin+"/learning/course/fictional/section-2/")
+        root.update()
+        assert app.acquire_btn.instate(["disabled"])
         app.discover_btn.invoke();pump(120)
+        assert {EXPECTED[urlsplit(p.url).path] for p in app.pages}=={3,4}
+        app.scope.set("");root.update()
+        assert app.acquire_btn.instate(["disabled"])
+        app.discover_btn.invoke();pump(180)
         record("discovery",{"status":app.status.get(),"pages":len(app.pages),"urls":[p.url for p in app.pages],"paths":[str(p) for p in app.paths],"issues":app.discovery_issues})
         expected={origin+p for p in EXPECTED}
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
@@ -163,7 +179,11 @@ try:
             x,y=root.winfo_rootx(),root.winfo_rooty()
             ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"desktop.png")
         except Exception as exc:record("screenshot_unavailable",str(exc))
-        record("result","PASS actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture")
+        diagnostic=app.report_data()
+        assert any(e["event"]=="singlefile_returned" for e in diagnostic["events"])
+        assert all(p["saved"] for p in diagnostic["pages"])
+        (ROOT/"diagnostics.json").write_text(json.dumps(diagnostic,indent=2),encoding="utf8")
+        record("result","PASS delayed SPA shell, scope rediscovery, actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
 finally:

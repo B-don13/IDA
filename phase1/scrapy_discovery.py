@@ -13,6 +13,7 @@ from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
 from scrapy.exceptions import IgnoreRequest
 from twisted.internet.threads import deferToThread
+from .readiness import wait_async
 
 class ExistingBrowserMiddleware:
     @classmethod
@@ -43,11 +44,14 @@ class ExistingBrowserMiddleware:
         page=await context.new_page()
         try:
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
-            await page.wait_for_timeout(500)
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
             if response is None:raise IgnoreRequest("No response")
+            await wait_async(page,request.url)
             return HtmlResponse(url=page.url,status=response.status,body=(await page.content()).encode("utf-8"),encoding="utf-8",request=request)
+        except Exception as exc:
+            print("IDA_ISSUE "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
+            raise
         finally:
             await page.close()
     def close(self,spider,reason):
