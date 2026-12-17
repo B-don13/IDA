@@ -10,7 +10,7 @@ root=Path(os.environ["RUNNER_TEMP"])
 evidence=root/"phase1-ui-evidence"
 report=json.loads((evidence/"report.json").read_text(encoding="utf-8"))
 assert report["result"].startswith("PASS")
-assert len(report["offline"])==8 and report["restart_receipt"]["unchanged"] and report["repeatable_discovery"]["identical"] and report["native_retry_recovered"] and report["recovery_preserves_saved"] and report["targeted_discovery_recovery"]["count"]==9 and report["original_file"]["exact"] and report["public_website"]["verified"]
+assert len(report["offline"])==8 and report["restart_receipt"]["unchanged"] and report["repeatable_discovery"]["identical"] and report["native_retry_recovered"] and report["recovery_preserves_saved"] and report["targeted_discovery_recovery"]["count"]==9 and report["original_file"]["exact"] and report["public_website"]["verified"] and report["public_website"]["media"]==1 and report["public_website"]["caption"]
 commit=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
 paths=subprocess.check_output(["git","ls-files","Start IDA.cmd","phase1","research/phase1_desktop_integration.py","research/phase1_package.py","research/phase1_core_regression.py"],text=True).splitlines()
 files={p:Path(p).read_bytes() for p in paths}

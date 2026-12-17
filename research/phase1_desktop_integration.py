@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
+import imageio_ffmpeg
 from phase1.app import App
 from phase1.controller import BRIDGE_ID
 from phase1.session import NAME as SESSION_NAME
@@ -21,19 +22,26 @@ TOTAL=N+1
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,status,body,typ="text/html",headers=()):
+        body=body.encode("utf-8") if isinstance(body,str) else body
         self.send_response(status)
         self.send_header("Content-Type",typ)
-        self.send_header("Content-Length",str(len(body.encode())))
+        self.send_header("Content-Length",str(len(body)))
         for k,v in headers: self.send_header(k,v)
-        self.end_headers(); self.wfile.write(body.encode())
+        self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
         if p=="/public/index":
-            return self.send(200,'<html><title>Public Resource Index</title><h1>Public Resource Index</h1><a href="/public/part2">Public second page</a><a href="/public/facts.pdf">Public facts PDF</a></html>')
+            return self.send(200,'<html><title>Public Resource Index</title><h1>Public Resource Index</h1><a href="/public/part2">Public second page</a><a href="/public/facts.pdf">Public facts PDF</a><audio><source src="/public/hls/index.m3u8"></audio><video src="/public/lesson.mp4"></video><track src="/public/captions.vtt" kind="captions" srclang="en"></html>')
         if p=="/public/part2":
             return self.send(200,'<html><title>Part Two</title><h1>Another public document</h1><p>Independent generic site content.</p></html>')
         if p=="/public/facts.pdf":return self.send(200,PDF_BYTES,"application/pdf")
+        if p=="/public/captions.vtt":return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic caption.\n","text/vtt")
+        if p=="/public/lesson.mp4":return self.send(200,(ROOT/"media-fixture"/"lesson.mp4").read_bytes(),"video/mp4")
+        if p.startswith("/public/hls/"):
+            file=(ROOT/"media-fixture"/"hls"/Path(p).name)
+            if not file.exists():return self.send(404,"Missing")
+            return self.send(200,file.read_bytes(),"application/vnd.apple.mpegurl" if file.suffix==".m3u8" else "video/mp2t")
         if p=="/signin":
             return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
         if p=="/unrelated":
@@ -89,6 +97,14 @@ origin=f"http://127.0.0.1:{server.server_port}"
 threading.Thread(target=server.serve_forever,daemon=True).start()
 
 ROOT=Path(os.environ["RUNNER_TEMP"])/"phase1-ui-evidence";ROOT.mkdir(exist_ok=True)
+ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
+media_site=ROOT/"media-fixture";media_site.mkdir(exist_ok=True)
+(media_site/"hls").mkdir(exist_ok=True)
+def make_media(*args):
+    r=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-y",*map(str,args)],capture_output=True,text=True)
+    assert r.returncode==0,r.stderr[-2000:]
+make_media("-f","lavfi","-i","color=c=blue:s=160x90:r=10","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-t","2","-c:v","mpeg4","-q:v","5","-c:a","aac","-shortest",media_site/"lesson.mp4")
+make_media("-f","lavfi","-i","sine=frequency=880:sample_rate=44100","-t","3","-c:a","aac","-f","hls","-hls_time","1","-hls_list_size","0","-hls_playlist_type","vod","-hls_segment_filename",media_site/"hls"/"segment-%03d.ts",media_site/"hls"/"index.m3u8")
 report={}
 def record(k,v):
     report[k]=v;print("UI_CASE",k,json.dumps(v),flush=True)
@@ -297,16 +313,26 @@ try:
         app.url.set(origin+"/public/index");app.scope.set(origin+"/public/")
         app.destination.set(str(ROOT/"public_outputs"));root.update()
         app.discover_btn.invoke();pump(120)
-        assert len(app.pages)==3 and {p.kind for p in app.pages}=={"html","file"}
+        assert len(app.pages)==6 and {p.kind for p in app.pages}=={"html","file","media"}
         assert not app.discovery_issues
         app.acquire_btn.invoke();pump(120)
-        assert len(app.done)==3
+        assert len(app.done)==6
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
         pdf=list((ROOT/"public_outputs").rglob("*.pdf"))
         assert len(pdf)==1 and pdf[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        tracks=list((ROOT/"public_outputs").rglob("*.vtt"))
+        assert len(tracks)==1 and tracks[0].read_text(encoding="utf8").startswith("WEBVTT")
+        media=list((ROOT/"public_outputs").rglob("*.mp4"))
+        assert len(media)==2
+        inspected=[]
+        for saved in media:
+            r=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-i",str(saved),"-f","null",os.devnull],capture_output=True,text=True)
+            assert r.returncode==0 and "Audio:" in r.stderr and "Duration:" in r.stderr
+            inspected.append({"name":saved.name,"video":"Video:" in r.stderr,"audio":True,"bytes":saved.stat().st_size})
+        assert any(x["video"] for x in inspected)
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
-        record("public_website",{"discovered":3,"html":2,"files":1,"verified":True})
+        record("public_website",{"discovered":6,"html":2,"files":3,"media":1,"caption":True,"media_decode":inspected,"verified":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

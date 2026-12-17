@@ -33,3 +33,5 @@ Windows integration fixture extended with an authenticated original PDF link und
 
 ## Non-DRM specialist qualification (pending)
 Stable yt-dlp 2026.12.12 (verified PyPI) and native FFmpeg via imageio-ffmpeg are independently tested on Windows against self-hosted direct MP4 with audio/video, HLS audio fragments and VTT source. Real FFmpeg decoding and native downloader progress required. This validates specialists only, not IDA integrated media acquisition or authenticated streaming. No custom media engine.
+
+IDA 0.6 integrated Windows test fixture now generates actual MP4 with audio/video, HLS audio fragments and VTT captions, exposes them in a generic public rendered HTML page without direct download buttons, uses Scrapy discovery/Playwright original file retrieval/yt-dlp native HLS assembly/FFmpeg decoding and SingleFile HTML, and requires ordinary receipt-verified outputs. Actual WGU/provider media access remains unverified.
