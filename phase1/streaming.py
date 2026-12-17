@@ -9,7 +9,8 @@ import os,tempfile
 import requests
 
 def stream_original(url, destination, browser_cookies=(), source_page="",
-                    stopped=lambda:False, progress=lambda message:None, chunk_size=262144):
+                    stopped=lambda:False, progress=lambda message:None, chunk_size=262144,
+                    expected_suffix=""):
     target=Path(destination)
     if target.exists():raise FileExistsError("Destination already exists")
     target.parent.mkdir(parents=True,exist_ok=True)
@@ -32,6 +33,12 @@ def stream_original(url, destination, browser_cookies=(), source_page="",
                 with session.get(url,headers=headers,stream=True,timeout=(25,90)) as response:
                     response.raise_for_status()
                     mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
+                    # Optional extension hint comes from a human-facing link.
+                    # Refuse an incompatible authoritative MIME before output.
+                    from .observed import MIME_SUFFIX
+                    observed_suffix=MIME_SUFFIX.get(mime)
+                    if expected_suffix and observed_suffix and observed_suffix!=expected_suffix:
+                        raise ValueError("Resource format conflicts with preview: "+mime)
                     if mime in ("text/html","application/xhtml+xml"):
                         raise ValueError("Resource returned HTML instead of original file (possible login)")
                     expected=response.headers.get("content-length")
