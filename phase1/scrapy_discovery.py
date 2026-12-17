@@ -52,7 +52,7 @@ class ExistingBrowserMiddleware:
             self.pw=await async_playwright().start()
             self.browser=await self.pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
         context=self.browser.contexts[0]
-        if self.page is None or self.page.is_closed():self.page=await context.new_page()
+        if self.page is None or self.page.is_closed():self.page=await context.new_page(background=True)
         page=self.page
         started=time.monotonic()
         try:

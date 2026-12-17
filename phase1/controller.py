@@ -145,7 +145,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
     with sync_playwright() as pw:
         browser=pw.chromium.connect_over_cdp(endpoint,timeout=30000)
         context=browser.contexts[0]
-        bridge=context.new_page()
+        bridge=context.new_page(background=True)
         page=None
         try:
             bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
@@ -165,7 +165,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     progress(i,"Opening page")
                     # Playwright opens the already discovered address in the authenticated browser.
                     if page is None or page.is_closed():
-                        page=context.new_page()
+                        page=context.new_page(background=True)
                         marker="about:blank#ida-"+uuid.uuid4().hex
                         page.goto(marker)
                         tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
