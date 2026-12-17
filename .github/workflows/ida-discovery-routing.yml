@@ -1,0 +1,37 @@
+name: IDA discovery resource routing qualification
+on:
+  push:
+    branches: [development/discovery-resource-routing]
+    paths:
+      - 'phase1/**'
+      - 'research/phase1_core_regression.py'
+      - 'research/phase1_desktop_integration.py'
+      - '.github/workflows/ida-discovery-routing.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ida-discovery-routing-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-integrated:
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r phase1/requirements.txt
+      - run: python -m playwright install chromium
+      - run: python -m compileall -q phase1 research/phase1_core_regression.py research/phase1_desktop_integration.py
+      - name: Static contracts and classification
+        run: python -m research.phase1_core_regression
+      - name: Real native Chrome/Scrapy/SingleFile integration
+        run: python -m research.phase1_desktop_integration
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ida-discovery-routing-windows-evidence
+          path: ${{ runner.temp }}/phase1-ui-evidence/
