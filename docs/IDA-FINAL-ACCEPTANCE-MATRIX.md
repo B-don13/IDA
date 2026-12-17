@@ -21,3 +21,7 @@ Authority: owner Product Charter v1.1 (15 December 2026), CURRENT account standa
 ## Deliverable boundary
 
 Final application = working portable Windows install + actual verified requirements above, not an HTML-only alpha renamed 1.0.0. Preserve existing acquisition files and production baseline; do not promote unqualified candidates. Favor native Scrapy/Playwright/SingleFile and independently qualified specialists for files/media; avoid separate Preparation/Management applications. Real hosted Windows results and actual owner tests must be distinguished from research, static analysis and synthetic fixtures.
+
+## 0.5.0-alpha.1 development (qualification pending)
+
+Added direct linked/embedded recognizable original-resource candidates (preserving originating page) and bounded same-browser Playwright request to save original bytes, plus optional filename/folder metadata templates. Neither broad network-only/extensionless discovery, media stream processing, visual selector, presets, nor final standalone Windows installer is implemented yet. Windows integrated native PDF + eight HTML/SingleFile regression and templates must pass before candidate qualification. All work remains on research branch, not production.

@@ -51,7 +51,8 @@ class Receipt:
         dest=self.folder.joinpath(*rel.parts)
         self.entries[rel.as_posix()]={"source":public_identity(page.url),
             "source_sha256":url_id(page.url),"sha256":digest(dest),
-            "heading":page.heading,"section":page.section}
+            "heading":page.heading,"section":page.section,
+            "kind":page.kind,"parent":public_identity(page.source_page) if page.source_page else ""}
         fd,tmp=tempfile.mkstemp(prefix=".ida-receipt-",suffix=".tmp",dir=self.folder)
         try:
             with os.fdopen(fd,"w",encoding="utf-8") as stream:

@@ -38,7 +38,7 @@ print("IDA_CORE_PASS four WGU grouping classes incl unnumbered, canonical aliase
 
 custom=plan_paths([intro,practice],filename_template="{Title} - {Heading}",folder_template="{Course}/{Section}")
 assert len(custom[0].parts)==3 and custom[0].parts[0]=="Fictional Course"
-assert "Same" in custom[0].name
+assert "Same" in custom[0].name and "Section 1：" not in custom[0].name
 assert render_template(intro,"{PublishedDate}") == ""
 try:
     render_template(intro,"{NotAField}")

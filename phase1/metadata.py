@@ -88,7 +88,7 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
     name=name or page.title or page.heading or urlsplit(page.url).path.rsplit("/",1)[-1]
     if page.wgu and (m:=re.match(r"^(Section\s+\d+)\s*:\s*(.+)$",section,re.I)):
         section_label=m[1]+" - "+m[2]
-        name=m[1]+"： "+name
+        if not filename_template:name=m[1]+"： "+name
     ext=output_extension(page)
     if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
     file=clean(name)+ext
