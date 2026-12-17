@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.3.0-alpha.3
+# IDA Phase 1 — Windows 0.4.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -17,4 +17,4 @@ Extract to a persistent folder. Chrome 144+ must be signed in normally. Install 
 5. Stop requests finish the active browser request where possible. After interruption, rediscover and acquire selected. A previously saved file with matching URL and digest is recognized via the receipt; existing untracked/modified files are not overwritten. To intentionally obtain fresh versions, choose another destination folder. Naming/destination controls lock after successful saves until rediscovery.
 
 ## Limitations
-The tested route is rendered anchor navigation and the known WGU lesson metadata/frame structure. Other navigation models or unusually delayed sites may need adaptation. The actual default Chrome consent mechanism and WGU 30/30 acquisition are owner acceptance gates; separate operations may still ask for native Chrome approval. No general file/media download or deferred features. This is a Python-launched development candidate, not a self-contained installer. The packaged evidence is from fictional Windows tests only; no private textbook content is included.
+The tested route remains rendered anchor navigation; WGU grouping includes numbered and unnumbered course titles and the known lesson frame structure. Other navigation models or unusually delayed sites may need adaptation. The actual default Chrome consent mechanism and WGU 30/30 acquisition are owner acceptance gates; separate operations may still ask for native Chrome approval. No general file/media download or deferred features. This is a Python-launched development candidate, not a self-contained installer. The packaged evidence is from fictional Windows tests only; no private textbook content is included.

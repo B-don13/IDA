@@ -4,7 +4,7 @@ Scrapy owns all frontier scheduling, recursion, duplicate detection, scope,
 depth and page limits. Playwright supplies rendered HTML from the already
 authorized browser, one temporary tab per request. No custom crawler.
 """
-import argparse, asyncio, json, os, re, sys, threading
+import argparse, asyncio, json, os, re, sys, threading, time
 from urllib.parse import urlsplit
 from scrapy import signals
 from scrapy.crawler import CrawlerProcess
@@ -26,7 +26,7 @@ class ExistingBrowserMiddleware:
     def __init__(self,endpoint,scope):
         self.endpoint=endpoint
         self.scope=scope.rstrip("/")
-        self.loop=None; self.thread=None; self.pw=None; self.browser=None
+        self.loop=None; self.thread=None; self.pw=None; self.browser=None; self.page=None
     def process_request(self,request,spider):
         if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
         return deferToThread(self.render,request)
@@ -52,7 +52,9 @@ class ExistingBrowserMiddleware:
             self.pw=await async_playwright().start()
             self.browser=await self.pw.chromium.connect_over_cdp(self.endpoint,timeout=30000)
         context=self.browser.contexts[0]
-        page=await context.new_page()
+        if self.page is None or self.page.is_closed():self.page=await context.new_page()
+        page=self.page
+        started=time.monotonic()
         try:
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
@@ -61,15 +63,17 @@ class ExistingBrowserMiddleware:
             content=await wait_async(page,request.url)
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
+            print("IDA_TIMING "+json.dumps({"event":"page_rendered","url":request.url,"resolved_url":page.url,"duration_ms":round((time.monotonic()-started)*1000)}),flush=True)
             return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
             print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
             raise
         finally:
-            await page.close()
+            pass  # Native Playwright tab reused across sequential Scrapy requests.
     def close(self,spider,reason):
         if self.loop is not None:
             async def disconnect():
+                if self.page is not None and not self.page.is_closed():await self.page.close()
                 if self.pw is not None:await self.pw.stop()
                 await self.loop.shutdown_asyncgens()
             try:asyncio.run_coroutine_threadsafe(disconnect(),self.loop).result(timeout=20)

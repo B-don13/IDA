@@ -7,7 +7,7 @@ from phase1.app import App
 from phase1.controller import BRIDGE_ID
 # Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
-N=6
+N=8
 fail_six=False
 transient_fault=False
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(302,"",headers=[("Location","/signin")])
         observed_alias=None
         if p.endswith(("/first","/last")):
-            for sec in range(1,4):
+            for sec in range(1,5):
                 if p.rsplit("/",1)[0]==section_path(sec):
                     target=path(2*sec-1 if p.endswith("/first") else 2*sec)
                     # Model both SPA alias styles: late URL redirect and in-place
@@ -55,7 +55,8 @@ class Handler(BaseHTTPRequestHandler):
         canonical=p
         if i==5 and transient_fault:
             transient_fault=False;canonical=path(6)
-        title=f'Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX'
+        group=('Course Introduction' if i==7 else 'Course Practice Test' if i==8 else f'Section {sec}: Synthetic Section {sec}')
+        title=f'Intro | {group} | Fictional Course | WGU-CGP-OEX'
         unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
         sibling=path(i+1 if i%2 else i-1)
         navigation=f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
@@ -195,8 +196,8 @@ try:
         app.select(True)
         app.acquire_btn.invoke();pump(140)
         record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
-        assert len(app.done)==6
-        assert len(list((ROOT/"outputs").rglob("*.html")))==6
+        assert len(app.done)==N
+        assert len(list((ROOT/"outputs").rglob("*.html")))==N
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0];offline=b.new_context(offline=True);checks=[]
         for saved in (ROOT/"outputs").rglob("*.html"):
             q=offline.new_page();q.goto(saved.as_uri())

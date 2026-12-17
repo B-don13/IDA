@@ -21,7 +21,7 @@ LESSON_READY = r"""() => {
     }
     const notReady=()=>{window.__idaReadyKey=null;return false;};
     if(!unitPath(lessonPath) || !heading || parts.length<4 ||
-        !/^(Section\s+\d+\s*:|Exam Readiness$)/i.test(parts[1]) ||
+        !parts[1] || !parts[2] ||
         !/WGU-CGP-OEX$/i.test(parts.at(-1)) || !frame) return notReady();
     const scope=location.pathname.match(/^\/learning\/course\/[^/]+/)?.[0];
     const links=Array.from(document.querySelectorAll('a[href],area[href]')).map(a=>{

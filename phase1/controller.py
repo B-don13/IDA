@@ -132,6 +132,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
         browser=pw.chromium.connect_over_cdp(endpoint,timeout=30000)
         context=browser.contexts[0]
         bridge=context.new_page()
+        page=None
         try:
             bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
             if not bridge.evaluate("typeof window.idaCapture === 'function'"):
@@ -139,7 +140,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
             for i,(p,rel) in enumerate(zip(pages,paths)):
                 if stopped():break
                 dest=folder.joinpath(*rel.parts)
-                page=None
+                capture_started=time.monotonic()
                 try:
                     if dest.exists():
                         if output_receipt.matches(rel,p):
@@ -149,10 +150,11 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
                     progress(i,"Opening page")
                     # Playwright opens the already discovered address in the authenticated browser.
-                    page=context.new_page()
-                    marker="about:blank#ida-"+uuid.uuid4().hex
-                    page.goto(marker)
-                    tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
+                    if page is None or page.is_closed():
+                        page=context.new_page()
+                        marker="about:blank#ida-"+uuid.uuid4().hex
+                        page.goto(marker)
+                        tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
                     page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
                     snapshot=wait_sync(page,p.url)
                     if stopped():raise RuntimeError("Stopped before capture")
@@ -183,6 +185,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         else:os.link(tmp,dest)
                     finally:
                         Path(tmp).unlink(missing_ok=True)
+                    diagnostic({"event":"capture_timing","url":p.url,"duration_ms":round((time.monotonic()-capture_started)*1000)})
                     try:output_receipt.record(rel,p)
                     except (OSError,ValueError) as exc:
                         diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
@@ -192,11 +195,13 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     diagnostic({"event":"capture_failed","url":p.url,"error":str(exc)})
                     results[i]=(False,str(exc));progress(i,f"Failed: {exc}")
                 finally:
-                    if page:
-                        try:page.close()
-                        except Exception:pass
+                    # Keep one temporary capture tab; do not repeatedly focus Chrome.
                     # Do not move to a new capture after timeout/cancel if the prior native capture may be running.
                     if stopped() or (i in results and "timed out" in results[i][1]):break
-        finally:bridge.close()
+        finally:
+            if page:
+                try:page.close()
+                except Exception:pass
+            bridge.close()
         # Disconnect the Playwright client. Never shut down the owner's browser.
     return results

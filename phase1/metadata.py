@@ -23,7 +23,7 @@ def extract(content, url):
     title = doc.xpath("string(//title)").strip()
     part = [x.strip() for x in title.split(" | ")]
     heading = doc.xpath('string(//*[contains(concat(" ", normalize-space(@class), " "), " unit ")]//h3)').strip()
-    wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and (re.match(r"^Section\s+\d+\s*:",part[1],re.I) or part[1]=="Exam Readiness"))
+    wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and part[1] and part[2])
     canon = doc.xpath('string(//link[@rel="canonical"]/@href)').strip()
     canonical = logical_url(urljoin(url, canon) if canon else url)
     if wgu:
