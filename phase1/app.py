@@ -422,6 +422,58 @@ class App:
         self.refresh()
         self.tree.yview_moveto(0)
         self.status.set(f"Selected only {len(self.selected)} resources in: {folder}")
+    def browse_groups(self):
+        if not self.pages:return
+        dialog=tk.Toplevel(self.root)
+        dialog.title("Find a course or section")
+        dialog.transient(self.root)
+        dialog.geometry("930x520")
+        container=ttk.Frame(dialog,padding=12)
+        container.pack(fill="both",expand=True)
+        ttk.Label(container,text="Search the complete group name:").pack(anchor="w")
+        query=tk.StringVar()
+        entry=ttk.Entry(container,textvariable=query)
+        entry.pack(fill="x",pady=(4,8))
+        box_frame=ttk.Frame(container)
+        box_frame.pack(fill="both",expand=True)
+        choices=tk.Listbox(box_frame,selectmode="browse",font=("Segoe UI",10),
+                           exportselection=False)
+        vertical=ttk.Scrollbar(box_frame,orient="vertical",command=choices.yview)
+        horizontal=ttk.Scrollbar(box_frame,orient="horizontal",command=choices.xview)
+        choices.configure(yscrollcommand=vertical.set,xscrollcommand=horizontal.set)
+        horizontal.pack(side="bottom",fill="x")
+        vertical.pack(side="right",fill="y")
+        choices.pack(side="left",fill="both",expand=True)
+        all_groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=str.casefold)
+        current=[]
+        def filter_groups(*_):
+            nonlocal current
+            text=" ".join(query.get().casefold().split())
+            current=[g for g in all_groups if text in g.casefold()]
+            choices.delete(0,"end")
+            for g in current:choices.insert("end",g)
+            if current:choices.selection_set(0);choices.see(0)
+        def choose(select=False):
+            choice=choices.curselection()
+            if not choice:return
+            self.group.set(current[choice[0]])
+            if select:self.select_group()
+            else:
+                self.group_only.set(True)
+                self.refresh()
+                self.tree.yview_moveto(0)
+                self.status.set("Showing group: "+self.group.get())
+            dialog.destroy()
+        query.trace_add("write",filter_groups)
+        bar=ttk.Frame(container);bar.pack(fill="x",pady=(9,0))
+        ttk.Button(bar,text="Show group",command=lambda:choose(False)).pack(side="left")
+        ttk.Button(bar,text="Select only this group",command=lambda:choose(True)).pack(side="left",padx=8)
+        ttk.Button(bar,text="Close",command=dialog.destroy).pack(side="right")
+        choices.bind("<Double-1>",lambda e:choose(True))
+        filter_groups()
+        entry.focus_set()
+        dialog.grab_set()
+
     def clear_filters(self):
         self.search_text.set("")
         self.type_filter.set("All types")
