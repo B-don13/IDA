@@ -209,9 +209,81 @@ class App:
         self.custom_selectors[name]=choice["selector"]
         self.invalidate_metadata()
         self.status.set(f"Created {{{name}}}; insert it in a filename/folder template and rediscover.")
+    def show_scope_help(self):
+        messagebox.showinfo(
+            "What does discovery scope mean?",
+            "The starting website address is where IDA begins. Scope limits which "
+            "page URLs IDA is allowed to follow while discovering.\\n\\n"
+            "Leaving Scope blank uses the entire host (for example, "
+            "https://members.example.com/). This can follow links into unrelated "
+            "courses on the same website.\\n\\n"
+            "Entering a specific URL prefix limits traversal to addresses "
+            "beginning with that prefix. Be careful: a course may have a "
+            "landing-page address different from its lesson addresses, so a "
+            "strict course URL prefix can accidentally exclude its lessons.\\n\\n"
+            "The maximum pages/depth and exclusion settings are under Crawl limits. "
+            "Course-aware selection using the discovered curriculum is a separate "
+            "planned improvement. Changing Scope requires rediscovery; changing "
+            "filename and folder templates does not.",
+            parent=self.root)
+
     def show_template_help(self):
-        custom=", ".join("{"+name+"}" for name in self.custom_selectors) or "(none)"
-        messagebox.showinfo("Metadata fields","Use {Title}, {Heading}, {Section}, {Site}, {Course}, {H1}, {H2}, {H3}, {PublishedDate}, {ModifiedDate}, {AcquisitionDate}, {LinkText} or {ResourceType}.\nYour custom fields: "+custom+"\nExample file: {Title} - {Heading}\nExample folders: {Course}/{Section}\nMissing source dates remain blank; no dates are invented.")
+        dialog=tk.Toplevel(self.root)
+        dialog.title("File names and folders — examples and live preview")
+        dialog.transient(self.root)
+        dialog.geometry("730x440")
+        frame=ttk.Frame(dialog,padding=18)
+        frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Naming the acquired files",style="Heading.TLabel").pack(anchor="w",pady=(0,10))
+        ttk.Label(frame,wraplength=680,justify="left",text=(
+            "Leave both templates blank to use IDA's default page/lesson title and "
+            "section folders. Templates let you combine discovered metadata. "
+            "The result preview updates immediately after discovery without "
+            "revisiting the website. Saved files keep their existing receipt names."
+        )).pack(anchor="w",pady=(0,12))
+        ttk.Label(frame,text="File name pattern (extension added automatically):").pack(anchor="w")
+        name=ttk.Entry(frame,textvariable=self.name_template)
+        name.pack(fill="x",pady=(3,8))
+        ttk.Label(frame,text="Folder pattern (use / between folders):").pack(anchor="w")
+        folder=ttk.Entry(frame,textvariable=self.folder_template)
+        folder.pack(fill="x",pady=(3,8))
+        example=ttk.Frame(frame);example.pack(fill="x",pady=(5,12))
+        ttk.Button(example,text="Use {Heading}",command=lambda:self.name_template.set("{Heading}")).pack(side="left",padx=(0,7))
+        ttk.Button(example,text="Use {Title} - {Heading}",
+                   command=lambda:self.name_template.set("{Title} - {Heading}")).pack(side="left",padx=7)
+        ttk.Button(example,text="Use {Course}/{Section} folders",
+                   command=lambda:self.folder_template.set("{Course}/{Section}")).pack(side="left",padx=7)
+        ttk.Label(frame,wraplength=680,justify="left",text=(
+            "Common fields: {Heading} = visible lesson heading; {Title} = browser "
+            "title; {Course} = discovered course; {Section} = chapter or section; "
+            "{Site} = website; {ResourceType} = HTML/file/media; {H1}, {H2}, "
+            "{H3}, {LinkText} and dates may be available. Empty metadata is "
+            "not invented. You can add CSS-extracted fields in Metadata rules, "
+            "but NEW source fields require rediscovery."
+        )).pack(anchor="w",pady=(0,10))
+        preview=tk.StringVar()
+        def update_preview():
+            if not self.pages:
+                preview.set("Preview appears here after discovery. No download required.")
+                return
+            self.refresh()
+            i=next((i for i,p in enumerate(self.pages) if i in self.selected),None)
+            if i is None:i=next((i for i,p in enumerate(self.pages) if p.kind=="html"),0)
+            preview.set(str(self.paths[i]) if i<len(self.paths) else "No resources")
+        ttk.Label(frame,text="Current output preview:").pack(anchor="w")
+        ttk.Label(frame,textvariable=preview,wraplength=680,justify="left").pack(anchor="w",pady=(3,10))
+        bar=ttk.Frame(frame);bar.pack(fill="x")
+        ttk.Button(bar,text="Refresh preview",command=update_preview).pack(side="left")
+        ttk.Button(bar,text="Close",command=dialog.destroy).pack(side="right")
+        if self.done:
+            name.state(["disabled"]);folder.state(["disabled"])
+            preview.set("Previously saved file names are locked by their receipts. "
+                        "Choose new naming settings before acquisition in a fresh inventory.")
+        else:
+            update_preview()
+        dialog.grab_set()
+        dialog.focus_set()
+
     def crawl_settings(self):
         try:
             max_pages=int(self.max_pages.get().strip())
