@@ -28,3 +28,5 @@ Scrapy's default ignored extensions, Playwright browser-context shared cookie be
 ## Implementation increment — IDA 0.5.0-alpha.1 (qualification pending)
 
 Resources from rendered HTML `a[href]`, embed/object/iframe/source/track/audio/video attributes are separately inventoried as selected file candidates if their extension is recognizable or the link carries `download`. This is not a general extensionless/player/network discovery solution yet. Original bytes are retrieved through **native Playwright BrowserContext.request**, which shares the authenticated browser cookie jar; a bounded 64 MB adapter avoids claiming streaming support. SingleFile remains unmodified for HTML; Scrapy remains the only crawler. Validate actual Windows synthetic authenticated PDF flow before qualification; no real provider document acceptance claimed.
+
+Windows integration fixture extended with an authenticated original PDF link under a course lesson, preserving all 8 prior SingleFile page tests; exact original bytes and stable association are asserted. Integrated outcome awaiting Windows run.

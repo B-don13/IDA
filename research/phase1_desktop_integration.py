@@ -14,6 +14,9 @@ block_course_test=False
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
+PDF_PATH=path(1)+"/handout.pdf"
+PDF_BYTES="%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n"
+TOTAL=N+1
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,status,body,typ="text/html",headers=()):
@@ -43,6 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                     if sec==3 and p.endswith("/first"):
                         observed_alias=p;p=target;break
                     return self.send(200,f'<title>Course navigation</title><h1>Loading section</h1><script>setTimeout(()=>location.replace({json.dumps(target+"#unit-content")}),1600)</script>')
+        if p==PDF_PATH:return self.send(200,PDF_BYTES,"application/pdf")
         if p not in EXPECTED: return self.send(404,"<h1>Missing</h1>")
         i=EXPECTED[p]; sec=(i-1)//2+1
         if i==8 and block_course_test:return self.send(302,'',headers=[('Location','/signin')])
@@ -61,7 +65,8 @@ class Handler(BaseHTTPRequestHandler):
         title=f'Intro | {group} | Fictional Course | WGU-CGP-OEX'
         unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
         sibling=path(i+1 if i%2 else i-1)
-        navigation=f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
+        direct_file=f'<a href="{PDF_PATH}" download>Lesson 1 handout</a>' if i==1 else ""
+        navigation=f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div>{direct_file}<a href="/unrelated">Unrelated</a>'
         return self.send(200,f'''<!doctype html><html><head><title>Course |</title>
         <link rel="canonical" href="{origin}{canonical}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
         <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
@@ -162,14 +167,14 @@ try:
         assert any(e["event"]=="native_retry" for e in app.diagnostics)
         assert any(e["event"]=="recovered_issue" for e in app.diagnostics)
         record("native_retry_recovered",True)
-        assert len(app.pages)==N-1 and len(app.failure_seeds())>=1
+        assert len(app.pages)==TOTAL-1 and len(app.failure_seeds())>=1
         unchanged=[(p.url,str(path)) for p,path in zip(app.pages,app.paths)]
         record("discovery_before_recovery",{"pages":len(app.pages),"unresolved":app.failure_seeds()})
         block_course_test=False
         assert app.retry_discover_btn.instate(["!disabled"])
         app.retry_discover_btn.invoke();pump(120)
-        expected={origin+p for p in EXPECTED}
-        assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
+        expected={origin+p for p in EXPECTED}|{origin+PDF_PATH}|{origin+PDF_PATH}
+        assert {p.url for p in app.pages}==expected and len(app.pages)==TOTAL and not app.discovery_issues
         assert all((url,path) in [(p.url,str(rel)) for p,rel in zip(app.pages,app.paths)] for url,path in unchanged)
         assert any(e["event"]=="accepted_request" and e["requested_url"]==origin+path(8) for e in app.diagnostics)
         record("targeted_discovery_recovery",{"count":len(app.pages),"retained":len(unchanged),"issues":len(app.discovery_issues)})
@@ -188,11 +193,11 @@ try:
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0]
         record("original_tabs",{"sentinel_preserved":any(p.url=="about:blank#preserve-original-tab" for p in ctx.pages),"lesson_preserved":any(p.url==origin+path(3) and p.locator(".unit h3").inner_text(timeout=3000)=="Unit 3 - Actual heading" for p in ctx.pages)})
         b.close()
-        assert {p.url for p in app.pages}==expected and len(app.pages)==N and not app.discovery_issues
+        assert {p.url for p in app.pages}==expected and len(app.pages)==TOTAL and not app.discovery_issues
         assert [(p.url,str(path)) for p,path in zip(app.pages,app.paths)]==first_inventory
         record("repeatable_discovery",{"identical":True,"unique":len(app.pages),"unresolved":len(app.discovery_issues),"aliases":sum(e["event"]=="duplicate_alias" for e in app.diagnostics)})
         assert report["original_tabs"]["sentinel_preserved"] and report["original_tabs"]["lesson_preserved"]
-        app.selected={i for i,p in enumerate(app.pages) if EXPECTED[urlsplit(p.url).path] in (1,3,6)}
+        app.selected={i for i,p in enumerate(app.pages) if p.kind=="html" and EXPECTED[urlsplit(p.url).path] in (1,3,6)}
         app.refresh()
         # Force a mismatch on one selected lesson. Actual SingleFile capture must
         # reject it; retry after restoring it must not overwrite earlier successes.
@@ -208,7 +213,10 @@ try:
         app.select(True)
         app.acquire_btn.invoke();pump(140)
         record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
-        assert len(app.done)==N
+        retrieved=list((ROOT/"outputs").rglob("*.pdf"))
+        assert len(retrieved)==1 and retrieved[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        record("original_file",{"path":str(retrieved[0].relative_to(ROOT)),"bytes":len(retrieved[0].read_bytes()),"exact":True})
+        assert len(app.done)==TOTAL
         assert len(list((ROOT/"outputs").rglob("*.html")))==N
         # Actual Scrapy retry after files have been saved must not mutate old
         # rows/paths or overwrite existing acquisition receipts.
@@ -216,7 +224,7 @@ try:
         app.refresh()
         before=[(p.url,str(rel),i in app.done) for i,(p,rel) in enumerate(zip(app.pages,app.paths))]
         app.retry_discover_btn.invoke();pump(120)
-        assert len(app.done)==N and not app.discovery_issues
+        assert len(app.done)==TOTAL and not app.discovery_issues
         assert before==[(p.url,str(rel),i in app.done) for i,(p,rel) in enumerate(zip(app.pages,app.paths))]
         record("recovery_preserves_saved",True)
         b=pw.chromium.connect_over_cdp(ep);ctx=b.contexts[0];offline=b.new_context(offline=True);checks=[]
@@ -263,7 +271,7 @@ try:
         assert any(e["event"]=="existing_file_verified" for e in app.diagnostics)
         assert not any(e["event"]=="singlefile_returned" for e in app.diagnostics)
         record("restart_receipt",{"status":app.status.get(),"unchanged":True,"singlefile_not_called":True})
-        record("result","PASS 8-page mixed section metadata, targeted Scrapy discovery retry, cumulative preserved receipt, repeat full discovery, native SingleFile capture, offline fixture, restart")
+        record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
 finally:
