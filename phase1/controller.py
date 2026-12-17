@@ -9,6 +9,7 @@ from .metadata import extract, plan_paths
 from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url
 from .receipt import Receipt
+from .resources import extract_candidates
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
 
@@ -89,7 +90,11 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         else:
                             pages[p.url]=p
                             diagnostic({"event":"discovered","url":p.url,"heading":p.heading,"section":p.section})
-                        progress(f"Discovered {len(pages)} unique pages")
+                        for resource in extract_candidates(r["html"],p):
+                        if resource.url not in pages:
+                            pages[resource.url]=resource
+                            diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
+                    progress(f"Discovered {len(pages)} unique resources/pages")
                     elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
                     elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
                         event=json.loads(data)
@@ -162,6 +167,31 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             diagnostic({"event":"existing_file_verified","url":p.url,"path":str(rel)})
                             continue
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
+                    if p.kind=="file":
+                        progress(i,"Retrieving original file with browser session")
+                        response=context.request.get(p.url,timeout=60000)
+                        if not response.ok:raise RuntimeError(f"Native file retrieval returned HTTP {response.status}")
+                        media=response.headers.get("content-type","").lower().split(";",1)[0]
+                        if media in ("text/html","application/xhtml+xml"):
+                            raise ValueError("Resource URL returned HTML instead of original file (possibly a login page)")
+                        size=response.headers.get("content-length")
+                        if size and int(size)>64000000:raise ValueError("File exceeds bounded native browser-request adapter; select streaming adapter")
+                        content=response.body()
+                        if not content:raise ValueError("Original resource is empty")
+                        if len(content)>64000000:raise ValueError("File exceeds bounded native browser-request adapter")
+                        dest.parent.mkdir(parents=True,exist_ok=True)
+                        fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)
+                        try:
+                            with os.fdopen(fd,"wb") as stream:stream.write(content)
+                            if os.name=="nt":os.rename(tmp,dest)
+                            else:os.link(tmp,dest)
+                        finally:Path(tmp).unlink(missing_ok=True)
+                        diagnostic({"event":"original_file_acquired","url":p.url,"bytes":len(content),"content_type":media,"source":p.source_page,"duration_ms":round((time.monotonic()-capture_started)*1000)})
+                        try:output_receipt.record(rel,p)
+                        except (OSError,ValueError) as exc:
+                            diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
+                        results[i]=(True,str(dest));progress(i,"Saved original file")
+                        continue
                     progress(i,"Opening page")
                     # Playwright opens the already discovered address in the authenticated browser.
                     if page is None or page.is_closed():

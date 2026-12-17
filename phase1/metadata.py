@@ -17,6 +17,8 @@ class Page:
     section: str
     course: str
     wgu: bool
+    kind: str = "html"
+    source_page: str = ""
 
 def extract(content, url):
     doc = html.fromstring(content)
@@ -52,7 +54,12 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
     if page.wgu and (m:=re.match(r"^(Section\s+\d+)\s*:\s*(.+)$",section,re.I)):
         section_label=m[1]+" - "+m[2]
         name=m[1]+"： "+name
-    file=clean(name)+".html"
+    if page.kind=="file":
+        ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
+        if not re.fullmatch(r"\.[a-z0-9]{1,10}",ext):ext=".bin"
+        if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
+        file=clean(name)+ext
+    else:file=clean(name)+".html"
     return PurePosixPath(clean(section_label or "Uncategorized"),file) if section_folders else PurePosixPath(file)
 
 def plan_paths(pages, *, section_folders=True, use_heading=True):

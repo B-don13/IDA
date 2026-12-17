@@ -24,3 +24,7 @@ Scrapy 2.19 `LinkExtractor` excludes ordinary file extensions (PDF, Office, ZIP,
 
 ### Evidence classification
 Scrapy's default ignored extensions, Playwright browser-context shared cookie behavior, and yt-dlp's published capabilities are **documentation evidence**, not direct IDA integration proof. No resource-engine code delivered by this note. Existing real D336/D685 files verify HTML only, not file/media capture. Source decisions and further dependencies remain subject to comparative integrated tests.
+
+## Implementation increment — IDA 0.5.0-alpha.1 (qualification pending)
+
+Resources from rendered HTML `a[href]`, embed/object/iframe/source/track/audio/video attributes are separately inventoried as selected file candidates if their extension is recognizable or the link carries `download`. This is not a general extensionless/player/network discovery solution yet. Original bytes are retrieved through **native Playwright BrowserContext.request**, which shares the authenticated browser cookie jar; a bounded 64 MB adapter avoids claiming streaming support. SingleFile remains unmodified for HTML; Scrapy remains the only crawler. Validate actual Windows synthetic authenticated PDF flow before qualification; no real provider document acceptance claimed.
