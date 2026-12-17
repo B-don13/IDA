@@ -370,6 +370,7 @@ class App:
         try:
             url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
             max_pages,max_depth,excluded=self.crawl_settings()
+            include_images=self.include_images.get()  # read Tk variable on UI thread
             ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
         if retry:
@@ -383,13 +384,13 @@ class App:
                 def record(d):
                     if d.get("event")=="accepted_request":accepted.add(logical_url(d["requested_url"]))
                     self.events.put(("diagnostic",d))
-                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=self.include_images.get())
+                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
         self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key()
         def work():
-            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=self.include_images.get())
+            pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
             self.events.put(("discovered",pages,issues))
         self.launch(work)
     def apply_recovery(self,new_pages,new_issues,accepted):
