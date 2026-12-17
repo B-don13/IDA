@@ -1,7 +1,7 @@
 name: IDA Phase 1 Scrapy desktop orchestration qualification
 on:
   push:
-    branches: [research/phase1-scrapy-qualification, research/observed-resources, research/streaming-files]
+    branches: [research/phase1-scrapy-qualification, research/observed-resources, research/streaming-files, development/consolidated-v1]
     paths: ['.github/workflows/ida-phase1-desktop-integration.yml','research/phase1_desktop_integration.py','research/phase1_package.py','research/phase1_core_regression.py','phase1/**']
 concurrency:
   group: ida-phase1-${{ github.ref }}

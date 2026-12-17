@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.8.0-alpha.1
+# IDA Phase 1 — Windows 0.10.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
