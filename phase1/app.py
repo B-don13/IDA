@@ -61,7 +61,7 @@ class App:
         self.tree.bind("<Button-1>",self.toggle)
         self.tree.bind("<Double-1>",self.detail)
         self.row_status={};self.discovery_issues=[]
-        footer=ttk.Frame(body);footer.pack(fill="x",pady=(12,0))
+        footer=ttk.Frame(body);footer.pack(side="bottom",fill="x",pady=(12,0),before=grid)
         self.acquire_btn=ttk.Button(footer,text="Acquire selected",style="Primary.TButton",command=self.start_capture);self.acquire_btn.pack(side="right")
         self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.request_stop);self.stop_btn.pack(side="right",padx=6)
@@ -127,7 +127,7 @@ class App:
         i=self.tree.identify_row(e.y)
         if i:
             index=int(i)
-            messagebox.showinfo("Page details",self.pages[index].url+"\n\n"+self.row_status.get(index,"Ready"))
+            messagebox.showinfo("Page details",self.pages[index].url+"\n\nOutput: "+str(self.paths[index])+"\n\n"+self.row_status.get(index,"Ready"))
     def refresh(self):
         self.paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         if hasattr(self,"group_box"):

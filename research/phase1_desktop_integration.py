@@ -9,7 +9,8 @@ from phase1.controller import BRIDGE_ID
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=6
 fail_six=False
-def path(i): return f"/learning/course/fictional/section-{(i-1)//2+1}/unit-{i}"
+def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
+def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -136,7 +137,7 @@ try:
         assert any(e["event"]=="worker_stop_received" for e in app.diagnostics)
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
-        app.scope.set(origin+"/learning/course/fictional/section-2/")
+        app.scope.set(origin+section_path(2)+"/")
         root.update()
         assert app.acquire_btn.instate(["disabled"])
         app.discover_btn.invoke();pump(120)
@@ -181,6 +182,9 @@ try:
         page=ctx.new_page();page.goto(origin+path(3));record("session_alive",page.locator(".unit h3").inner_text()=="Unit 3 - Actual heading")
         page.close();b.close()
         assert proc.poll() is None
+        root.update_idletasks()
+        assert app.acquire_btn.winfo_height()>=20 and app.acquire_btn.winfo_rooty()+app.acquire_btn.winfo_height() <= root.winfo_rooty()+root.winfo_height(), "Acquisition footer is clipped"
+        record("footer_visible",True)
         try:
             from PIL import ImageGrab
             root.update_idletasks()
