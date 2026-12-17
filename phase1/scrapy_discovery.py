@@ -60,7 +60,7 @@ def main():
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
               "CONCURRENT_REQUESTS":1,"CONCURRENT_REQUESTS_PER_DOMAIN":1,
-              "LOG_ENABLED":False,"ROBOTSTXT_OBEY":False,"COOKIES_ENABLED":False,
+              "LOG_ENABLED":True,"LOG_LEVEL":"INFO","ROBOTSTXT_OBEY":False,"COOKIES_ENABLED":False,
               "DEPTH_LIMIT":args.max_depth,"CLOSESPIDER_PAGECOUNT":args.max_pages,
               "RETRY_TIMES":1,"TELNETCONSOLE_ENABLED":False}
     process=CrawlerProcess(settings)

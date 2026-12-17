@@ -33,12 +33,13 @@ def inside(url,scope):
 def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
-    pages={};issues=[];done=False
+    pages={};issues=[];done=False;diagnostics=[]
     with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
         for line in proc.stdout:
             if stopped():
                 proc.terminate();break
             prefix,_,data=line.partition(" ")
+            if not prefix.startswith("IDA_"):diagnostics.append(line.rstrip());diagnostics=diagnostics[-30:]
             try:
                 if prefix=="IDA_PAGE":
                     r=json.loads(data)
@@ -51,11 +52,14 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                 elif prefix=="IDA_ISSUE":issues.append(data)
                 elif prefix=="IDA_DONE":
                     done=True
-                    reason=json.loads(data).get("reason")
+                    summary=json.loads(data)
+                    reason=summary.get("reason")
+                    if not pages:issues.append(str(summary))
                     if reason!="finished":issues.append("Crawler stopped: "+str(reason))
             except Exception as exc:issues.append(str(exc))
         code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
+    if not pages:issues.extend(diagnostics)
     return list(pages.values()),issues
 
 def verify(content,p):
@@ -81,7 +85,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
         context=browser.contexts[0]
         bridge=context.new_page()
         try:
-            bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",timeout=20000)
+            bridge.goto(f"chrome-extension://{BRIDGE_ID}/bridge.html",wait_until="domcontentloaded",timeout=30000)
             if not bridge.evaluate("typeof window.idaCapture === 'function'"):
                 raise RuntimeError("IDA SingleFile Connector is not installed in this Chrome profile")
             for i,(p,rel) in enumerate(zip(pages,paths)):

@@ -40,6 +40,11 @@ class App:
         ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh).pack(side="left",padx=8)
         ttk.Button(options,text="Select all",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(options,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
+        self.group=tk.StringVar()
+        self.group_box=ttk.Combobox(options,textvariable=self.group,width=28,state="readonly")
+        self.group_box.pack(side="left",padx=5)
+        ttk.Button(options,text="Select section",command=self.select_group).pack(side="left")
+        ttk.Button(options,text="Discovery details",command=self.show_issues).pack(side="right",padx=6)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(grid,columns=("selected","heading","path","status"),show="headings",selectmode="none")
         for col,label,width in [("selected","Save",55),("heading","Page",310),("path","Output file (preview)",445),("status","Status",160)]:
@@ -48,12 +53,12 @@ class App:
         self.tree.pack(side="left",fill="both",expand=True);v.pack(side="right",fill="y")
         self.tree.bind("<Button-1>",self.toggle)
         self.tree.bind("<Double-1>",self.detail)
-        self.row_status={}
+        self.row_status={};self.discovery_issues=[]
         footer=ttk.Frame(body);footer.pack(fill="x",pady=(12,0))
         self.acquire_btn=ttk.Button(footer,text="Acquire selected",style="Primary.TButton",command=self.start_capture);self.acquire_btn.pack(side="right")
         self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
         self.stop_btn=ttk.Button(footer,text="Stop",command=self.stop_event.set);self.stop_btn.pack(side="right",padx=6)
-        ttk.Label(footer,textvariable=self.status,wraplength=650).pack(side="left",fill="x",expand=True)
+        ttk.Label(footer,textvariable=self.status,wraplength=540).pack(side="left",fill="x",expand=True)
         self.root.after(100,self.poll);self.refresh()
     def set_scope(self):
         try:self.scope.set(default_scope(self.url.get().strip()))
@@ -64,6 +69,17 @@ class App:
     def select(self,yes):
         if self.active:return
         self.selected=set(range(len(self.pages))) if yes else set();self.refresh()
+    def select_group(self):
+        if self.active:return
+        folder=self.group.get()
+        self.selected.update(i for i,p in enumerate(self.paths) if str(p.parent)==folder)
+        self.refresh()
+    def show_issues(self):
+        if not self.discovery_issues:
+            messagebox.showinfo("Discovery details","No reported discovery errors.");return
+        win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
+        field=tk.Text(win,wrap="word");field.pack(fill="both",expand=True,padx=8,pady=8)
+        field.insert("1.0","\n\n".join(self.discovery_issues));field.configure(state="disabled")
     def toggle(self,e):
         if self.active:return
         i=self.tree.identify_row(e.y)
@@ -79,6 +95,10 @@ class App:
             messagebox.showinfo("Page details",self.pages[index].url+"\n\n"+self.row_status.get(index,"Ready"))
     def refresh(self):
         self.paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        if hasattr(self,"group_box"):
+            groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
+            self.group_box.configure(values=groups)
+            if self.group.get() not in groups:self.group.set(groups[0] if groups else "")
         self.tree.delete(*self.tree.get_children())
         for i,(p,path) in enumerate(zip(self.pages,self.paths)):
             self.tree.insert("","end",iid=str(i),values=("Yes" if i in self.selected else "No",p.heading or p.title,str(path),self.row_status.get(i,"Ready")))
@@ -99,7 +119,7 @@ class App:
             url=self.url.get().strip();scope=self.scope.get().strip() or default_scope(url)
             self.scope.set(scope);ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        self.status.set("Discovering through Crawl4AI…");self.pages=[];self.done=set();self.selected=set();self.row_status={}
+        self.status.set("Discovering through Crawl4AI…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[]
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set)
             self.events.put(("discovered",pages,issues))
@@ -124,7 +144,7 @@ class App:
                 e=self.events.get_nowait();kind=e[0]
                 if kind=="status":self.status.set(e[1])
                 elif kind=="discovered":
-                    self.pages=e[1];self.selected=set(range(len(self.pages)))
+                    self.pages=e[1];self.selected=set(range(len(self.pages)));self.discovery_issues=e[2]
                     self.status.set(f"{len(self.pages)} pages found"+(f"; {len(e[2])} skipped or unavailable" if e[2] else "")+(". Stopped." if self.stop_event.is_set() else ". Review and select pages."))
                     self.refresh()
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
