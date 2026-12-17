@@ -59,6 +59,8 @@ class ExistingBrowserMiddleware:
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
             if response is None:raise IgnoreRequest("No response")
             content=await wait_async(page,request.url)
+            if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
+                raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
             return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
             print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)

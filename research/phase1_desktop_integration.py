@@ -58,13 +58,13 @@ class Handler(BaseHTTPRequestHandler):
         title=f'Intro | Section {sec}: Synthetic Section {sec} | Fictional Course | WGU-CGP-OEX'
         unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
         sibling=path(i+1 if i%2 else i-1)
-        navigation=f'<ol id="outline-sidebar-outline"><li><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
+        navigation=f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div><a href="/unrelated">Unrelated</a>'
         return self.send(200,f'''<!doctype html><html><head><title>Course |</title>
         <link rel="canonical" href="{origin}{canonical}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
         <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
         <img src="/image.svg"><script>
         setTimeout(()=>{{document.title={json.dumps(title)};document.querySelector("#unit").innerHTML={json.dumps(unit)};}},1300);
-        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(f'<ol id="outline-sidebar-outline"><li><a href="{p}#unit-content">Current</a></li></ol>')};}},2100);
+        setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li></ol>')};}},2100);
         setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(navigation)};}},3500);
         setTimeout(()=>{{document.querySelector("#frame").innerHTML={json.dumps('<iframe id="unit-iframe" srcdoc="'+frame+'"></iframe>')};}},2800);
         </script></body></html>''')
