@@ -33,10 +33,22 @@ class Handler(BaseHTTPRequestHandler):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
         if p=="/public/index":
-            return self.send(200,'<html><title>Public Resource Index</title><h1>Public Resource Index</h1><a href="/public/part2">Public second page</a><a href="/public/facts.pdf">Public facts PDF</a><audio><source src="/public/hls/index.m3u8"></audio><video src="/public/lesson.mp4"></video><track src="/public/captions.vtt" kind="captions" srclang="en"></html>')
+            return self.send(200,'''<html><title>Public Resource Index</title>
+              <h1>Public Resource Index</h1>
+              <a href="/public/part2">Public second page</a>
+              <a href="/public/facts.pdf">Public facts PDF</a>
+              <audio><source src="/public/hls/index.m3u8"></audio>
+              <video src="/public/lesson.mp4"></video>
+              <track src="/public/captions.vtt" kind="captions" srclang="en">
+              <main aria-busy="true">Fetching embedded document</main>
+              <script>
+              setTimeout(()=>fetch('/public/opaque-document').then(r=>r.arrayBuffer())
+                .then(()=>document.querySelector('main').setAttribute('aria-busy','false')),350);
+              </script></html>''')
         if p=="/public/part2":
             return self.send(200,'<html><title>Part Two</title><h1>Another public document</h1><p>Independent generic site content.</p></html>')
         if p=="/public/facts.pdf":return self.send(200,PDF_BYTES,"application/pdf")
+        if p=="/public/opaque-document":return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/captions.vtt":return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic caption.\n","text/vtt")
         if p=="/public/lesson.mp4":return self.send(200,(ROOT/"media-fixture"/"lesson.mp4").read_bytes(),"video/mp4")
         if p.startswith("/public/hls/"):
@@ -324,13 +336,15 @@ try:
         app.url.set(origin+"/public/index");app.scope.set(origin+"/public/")
         app.destination.set(str(ROOT/"public_outputs"));root.update()
         app.discover_btn.invoke();pump(120)
-        assert len(app.pages)==6 and {p.kind for p in app.pages}=={"html","file","media"}
+        assert len(app.pages)==7 and {p.kind for p in app.pages}=={"html","file","media"}
+        assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         app.acquire_btn.invoke();pump(120)
-        assert len(app.done)==6
+        assert len(app.done)==7
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
         pdf=list((ROOT/"public_outputs").rglob("*.pdf"))
-        assert len(pdf)==1 and pdf[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        assert len(pdf)==2 and all(x.read_bytes()==PDF_BYTES.encode("utf-8") for x in pdf)
+        assert any(x.name=="opaque-document.pdf" for x in pdf)
         tracks=list((ROOT/"public_outputs").rglob("*.vtt"))
         assert len(tracks)==1 and tracks[0].read_text(encoding="utf8").startswith("WEBVTT")
         media=list((ROOT/"public_outputs").rglob("*.mp4"))
@@ -343,7 +357,7 @@ try:
         assert any(x["video"] for x in inspected)
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
-        record("public_website",{"discovered":6,"html":2,"files":3,"media":1,"caption":True,"media_decode":inspected,"verified":True})
+        record("public_website",{"discovered":7,"html":2,"files":4,"media":1,"caption":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

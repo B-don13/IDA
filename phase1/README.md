@@ -1,4 +1,4 @@
-# IDA Phase 1 — Windows 0.7.0-alpha.1
+# IDA Phase 1 — Windows 0.8.0-alpha.1
 Owner acceptance candidate; not a final release. Scrapy 2.19.0, Playwright 1.66.0 and the official unmodified SingleFile extension perform discovery, browser rendering and HTML capture. IDA coordinates them.
 
 ## Complete package — no manual merge
@@ -32,3 +32,6 @@ After targeted discovery recovery, proposed names remain stable by default. If n
 
 ## Metadata picker and reusable presets
 Use **Pick metadata from page** to open the current page in Chrome intentionally, hover/click a heading or text element, then name the field (for example Topic). IDA records only the selected CSS selector and text sample, not credentials. You may alternatively enter a CSS selector under **Edit metadata rules**. Use `{Topic}` in filename/folder templates, then rediscover pages to apply it. **Save preset** stores naming/templates/selectors locally in your Windows profile without authentication cookies or course URLs; **Load preset** reuses it on another compatible site. Choose presets manually; none are mandatory. Current picker operates on the page top-level DOM; embedded cross-origin frame element selection is not yet qualified.
+
+## Network-observed resources
+Native Playwright response events expose supported PDF/Office/media/caption MIME types even for extensionless URLs loaded by page scripts. IDA inventories them alongside DOM resources, preserving original source page and choosing a file suffix from the declared content-type. This is qualified in a synthetic site only; hidden resources blocked by access controls, encrypted media and unsupported MIME responses are not downloaded automatically. Existing Scrapy navigation and SingleFile HTML capture are unchanged.
