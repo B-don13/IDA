@@ -11,10 +11,11 @@ from .metadata import plan_paths, render_template
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
+from .inventory_view import FILTER_TYPES,resource_type,visible_indexes
 
 class App:
     def __init__(self,root):
-        self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1120,root.winfo_screenwidth()-60)}x{min(670,root.winfo_screenheight()-150)}+20+20");root.minsize(820,510)
+        self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1380,root.winfo_screenwidth()-60)}x{min(780,root.winfo_screenheight()-125)}+20+20");root.minsize(950,560)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
         self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
@@ -23,6 +24,14 @@ class App:
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
         self.max_pages=tk.StringVar(value="1000");self.max_depth=tk.StringVar(value="50");self.exclude_terms=tk.StringVar()
         self.include_images=tk.BooleanVar(value=False)
+        self.search_text=tk.StringVar()
+        self.type_filter=tk.StringVar(value="All types")
+        self.selected_only=tk.BooleanVar(value=False)
+        self.group_only=tk.BooleanVar(value=False)
+        self.selection_summary=tk.StringVar(value="Showing 0 of 0 | Selected 0 | Saved 0")
+        self.sort_field=""
+        self.sort_descending=False
+        self.visible_rows=[]
         self.custom_selectors={};self.preset_name=tk.StringVar()
         self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
         style=ttk.Style(root)
@@ -43,6 +52,7 @@ class App:
         ttk.Label(form,text="Scope (blank = automatic)").grid(row=1,column=0,sticky="w",pady=4)
         self.scope_entry=ttk.Entry(form,textvariable=self.scope);self.scope_entry.grid(row=1,column=1,sticky="ew",padx=8)
         self.auto_btn=ttk.Button(form,text="Automatic scope",command=lambda:self.scope.set(""));self.auto_btn.grid(row=1,column=2,sticky="ew")
+        ttk.Button(form,text="Scope help",command=self.show_scope_help).grid(row=1,column=3,sticky="ew",padx=(4,0))
         ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
         self.dest_entry=ttk.Entry(form,textvariable=self.destination);self.dest_entry.grid(row=2,column=1,sticky="ew",padx=8)
         self.browse_btn=ttk.Button(form,text="Browse…",command=self.choose_dir);self.browse_btn.grid(row=2,column=2,sticky="ew")
@@ -50,7 +60,7 @@ class App:
         self.filename_entry=ttk.Entry(form,textvariable=self.name_template);self.filename_entry.grid(row=3,column=1,sticky="ew",padx=8)
         ttk.Label(form,text="Folder template (optional)").grid(row=4,column=0,sticky="w",pady=4)
         self.folder_entry=ttk.Entry(form,textvariable=self.folder_template);self.folder_entry.grid(row=4,column=1,sticky="ew",padx=8)
-        ttk.Button(form,text="Available fields",command=self.show_template_help).grid(row=3,column=2,rowspan=2,sticky="ew")
+        ttk.Button(form,text="Naming help / preview",command=self.show_template_help).grid(row=3,column=2,rowspan=2,sticky="ew")
         options=ttk.Frame(body);options.pack(fill="x",pady=12)
         ttk.Label(options,text="File name:").pack(side="left")
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
@@ -67,7 +77,7 @@ class App:
         ttk.Button(settings,text="Edit metadata rules",command=self.edit_field).pack(side="right",padx=4)
         self.reload_presets()
         actions=ttk.Frame(body);actions.pack(fill="x",pady=(0,8))
-        ttk.Button(actions,text="Select all",command=lambda:self.select(True)).pack(side="right")
+        ttk.Button(actions,text="Select visible",command=lambda:self.select(True)).pack(side="right")
         ttk.Button(actions,text="Clear selection",command=lambda:self.select(False)).pack(side="right",padx=6)
         self.group=tk.StringVar()
         self.group_box=ttk.Combobox(options,textvariable=self.group,width=21,state="readonly")
