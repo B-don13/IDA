@@ -2,11 +2,12 @@
 import asyncio
 from dataclasses import asdict
 from pathlib import Path
-import os, re, time, tempfile, uuid, subprocess, sys, json
+import os, re, time, tempfile, uuid, subprocess, sys, json, queue, threading
 from urllib.parse import urlsplit
 from lxml import html
 from .metadata import extract, plan_paths
 from .readiness import wait_sync, lesson_route, textbook_route
+from .receipt import Receipt
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
 
@@ -35,10 +36,27 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
     pages={};issues=[];done=False;diagnostics=[]
-    with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
-        for line in proc.stdout:
-            if stopped():
+    with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+        incoming=queue.Queue()
+        def drain():
+            try:
+                for line in proc.stdout:incoming.put(line)
+            finally:incoming.put(None)
+        reader=threading.Thread(target=drain,daemon=True);reader.start()
+        stop_sent=None
+        while True:
+            if stopped() and stop_sent is None:
+                stop_sent=time.monotonic()
+                progress("Stopping discovery after the current browser request…")
+                try:
+                    proc.stdin.write("STOP\n");proc.stdin.flush()
+                except (OSError,ValueError):pass
+            if stop_sent is not None and time.monotonic()-stop_sent>100:
+                issues.append("Discovery worker did not stop cooperatively; terminated. Check for an unfinished IDA tab.")
                 proc.terminate();break
+            try:line=incoming.get(timeout=.2)
+            except queue.Empty:continue
+            if line is None:break
             prefix,_,data=line.partition(" ")
             if not prefix.startswith("IDA_"):diagnostics.append(line.rstrip());diagnostics=diagnostics[-30:]
             try:
@@ -76,6 +94,7 @@ def verify(content,p):
     captured=extract(content,p.url)
     if d.xpath('//input[@type="password"]'):raise ValueError("Capture appears to be a login page")
     if p.wgu and not captured.wgu:raise ValueError("Captured textbook metadata incomplete")
+    if captured.url!=p.url:raise ValueError("Captured canonical address differs from discovery")
     if p.heading and captured.heading!=p.heading:raise ValueError(f"Captured heading differs from discovery: expected {p.heading!r}, captured {captured.heading!r}")
     if p.title and captured.title!=p.title:raise ValueError("Captured title differs from discovery")
     if p.wgu:
@@ -90,6 +109,8 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
     from playwright.sync_api import sync_playwright
     results={}
     folder=Path(folder)
+    output_receipt=Receipt(folder)
+    if output_receipt.error:raise ValueError(output_receipt.error+"; choose another output folder.")
     with sync_playwright() as pw:
         browser=pw.chromium.connect_over_cdp(endpoint,timeout=30000)
         context=browser.contexts[0]
@@ -103,7 +124,12 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                 dest=folder.joinpath(*rel.parts)
                 page=None
                 try:
-                    if dest.exists():raise FileExistsError("Destination exists; choose another folder or filename")
+                    if dest.exists():
+                        if output_receipt.matches(rel,p):
+                            results[i]=(True,str(dest));progress(i,"Already saved (verified receipt)")
+                            diagnostic({"event":"existing_file_verified","url":p.url,"path":str(rel)})
+                            continue
+                        raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
                     progress(i,"Opening page")
                     # Playwright opens the already discovered address in the authenticated browser.
                     page=context.new_page()
@@ -112,6 +138,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
                     page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
                     wait_sync(page,p.url)
+                    if stopped():raise RuntimeError("Stopped before capture")
                     if not inside(page.url,default_scope(p.url)):raise RuntimeError("Redirected outside course/site")
                     current=extract(page.content(),page.url)
                     if p.wgu and not current.wgu:raise ValueError("Rendered textbook metadata incomplete before capture")
@@ -139,7 +166,11 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         else:os.link(tmp,dest)
                     finally:
                         Path(tmp).unlink(missing_ok=True)
-                    results[i]=(True,str(dest));progress(i,"Saved")
+                    try:output_receipt.record(rel,p)
+                    except (OSError,ValueError) as exc:
+                        diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
+                        results[i]=(True,str(dest));progress(i,"Saved; receipt write failed (file retained)")
+                    else:results[i]=(True,str(dest));progress(i,"Saved")
                 except Exception as exc:
                     diagnostic({"event":"capture_failed","url":p.url,"error":str(exc)})
                     results[i]=(False,str(exc));progress(i,f"Failed: {exc}")

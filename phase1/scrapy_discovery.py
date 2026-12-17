@@ -97,5 +97,9 @@ def main():
     crawler.signals.connect(item_scraped,signal=signals.item_scraped,weak=False)
     crawler.signals.connect(spider_closed,signal=signals.spider_closed,weak=False)
     process.crawl(crawler,start=args.start,scope=args.scope)
+    from twisted.internet import reactor
+    def stop_listener():
+        if sys.stdin.readline().strip()=="STOP":reactor.callFromThread(process.stop)
+    threading.Thread(target=stop_listener,daemon=True).start()
     process.start()
 if __name__=="__main__":main()

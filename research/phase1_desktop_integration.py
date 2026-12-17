@@ -128,6 +128,9 @@ try:
                 time.sleep(.1)
             root.update()
             if app.active:raise TimeoutError(app.status.get())
+        app.discover_btn.invoke();root.after(1400,app.request_stop);pump(120)
+        record("stop_discovery",{"status":app.status.get(),"issues":app.discovery_issues})
+        assert "Stopped" in app.status.get()
         app.discover_btn.invoke();pump(180)
         assert app.scope.get()==""
         app.scope.set(origin+"/learning/course/fictional/section-2/")
@@ -183,7 +186,23 @@ try:
         assert any(e["event"]=="singlefile_returned" for e in diagnostic["events"])
         assert all(p["saved"] for p in diagnostic["pages"])
         (ROOT/"diagnostics.json").write_text(json.dumps(diagnostic,indent=2),encoding="utf8")
-        record("result","PASS delayed SPA shell, scope rediscovery, actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture")
+        # Reopen the real controller and repeat discovery, then verify that the
+        # prior output receipt skips a file without calling SingleFile again.
+        first=next((ROOT/"outputs").rglob("*.html"))
+        before=first.stat().st_mtime_ns,first.read_bytes()
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"));root.update()
+        app.discover_btn.invoke();pump(180)
+        rel=first.relative_to(ROOT/"outputs").as_posix()
+        app.selected={i for i,p in enumerate(app.paths) if p.as_posix()==rel}
+        assert len(app.selected)==1
+        app.refresh();app.acquire_btn.invoke();pump(60)
+        assert len(app.done)==1 and (first.stat().st_mtime_ns,first.read_bytes())==before
+        assert any(e["event"]=="existing_file_verified" for e in app.diagnostics)
+        assert not any(e["event"]=="singlefile_returned" for e in app.diagnostics)
+        record("restart_receipt",{"status":app.status.get(),"unchanged":True,"singlefile_not_called":True})
+        record("result","PASS delayed SPA shell, scope rediscovery, cooperative stop, actual desktop selection/discovery/SingleFile capture/failed item retry/offline fixture/restart receipt")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
 finally:

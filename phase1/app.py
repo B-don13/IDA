@@ -33,7 +33,7 @@ class App:
         self.discover_btn=ttk.Button(form,text="Discover pages",style="Primary.TButton",command=self.start_discover);self.discover_btn.grid(row=0,column=2,sticky="ew")
         ttk.Label(form,text="Scope (blank = automatic)").grid(row=1,column=0,sticky="w",pady=4)
         self.scope_entry=ttk.Entry(form,textvariable=self.scope);self.scope_entry.grid(row=1,column=1,sticky="ew",padx=8)
-        ttk.Button(form,text="Automatic scope",command=lambda:self.scope.set("")).grid(row=1,column=2,sticky="ew")
+        self.auto_btn=ttk.Button(form,text="Automatic scope",command=lambda:self.scope.set(""));self.auto_btn.grid(row=1,column=2,sticky="ew")
         ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
         self.dest_entry=ttk.Entry(form,textvariable=self.destination);self.dest_entry.grid(row=2,column=1,sticky="ew",padx=8)
         self.browse_btn=ttk.Button(form,text="Browse…",command=self.choose_dir);self.browse_btn.grid(row=2,column=2,sticky="ew")
@@ -63,10 +63,12 @@ class App:
         footer=ttk.Frame(body);footer.pack(fill="x",pady=(12,0))
         self.acquire_btn=ttk.Button(footer,text="Acquire selected",style="Primary.TButton",command=self.start_capture);self.acquire_btn.pack(side="right")
         self.retry_btn=ttk.Button(footer,text="Retry failed",command=lambda:self.start_capture(True));self.retry_btn.pack(side="right",padx=6)
-        self.stop_btn=ttk.Button(footer,text="Stop",command=self.stop_event.set);self.stop_btn.pack(side="right",padx=6)
+        self.stop_btn=ttk.Button(footer,text="Stop",command=self.request_stop);self.stop_btn.pack(side="right",padx=6)
         ttk.Label(footer,textvariable=self.status,wraplength=540).pack(side="left",fill="x",expand=True)
         self.url.trace_add("write",self.inputs_changed);self.scope.trace_add("write",self.inputs_changed)
         self.root.after(100,self.poll);self.refresh()
+    def request_stop(self):
+        self.stop_event.set();self.status.set("Stopping; finishing current operation…")
     def set_scope(self):
         try:self.scope.set(default_scope(self.url.get().strip()))
         except ValueError as e:messagebox.showerror("Address",str(e))
@@ -76,8 +78,9 @@ class App:
         except ValueError:scope=""
         return (url,scope)
     def inputs_changed(self,*args):
-        if self.pages and self.inventory_key!=self.input_key():
-            self.status.set("Address or scope changed. Discover again before acquisition.")
+        if self.pages:
+            if self.inventory_key!=self.input_key():self.status.set("Address or scope changed. Discover again before acquisition.")
+            else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
         return {"version":__version__,"address":self.url.get(),"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
@@ -130,7 +133,7 @@ class App:
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
         fresh=self.inventory_key==self.input_key()
         self.acquire_btn.state(["!disabled"] if fresh and not self.active and self.selected-self.done else ["disabled"])
-        for widget in (self.url_entry,self.scope_entry):widget.state(["disabled"] if self.active else ["!disabled"])
+        for widget in (self.url_entry,self.scope_entry,self.auto_btn):widget.state(["disabled"] if self.active else ["!disabled"])
         for widget in self.config_controls:widget.state(["disabled"] if self.active or self.done else ["!disabled"])
         self.retry_btn.state(["!disabled"] if fresh and not self.active and any(v.startswith("Failed") for v in self.row_status.values()) else ["disabled"])
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])

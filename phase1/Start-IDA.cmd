@@ -3,9 +3,8 @@ setlocal
 cd /d "%~dp0.."
 if not exist "%~dp0.venv\Scripts\python.exe" (
   py -3.12 -m venv "%~dp0.venv" || goto fail
-  if errorlevel 1 goto fail
-)
-"%~dp0.venv\Scripts\python.exe" -c "import scrapy,playwright; assert scrapy.__version__ == '2.19.0'" >nul 2>&1
+ )
+"%~dp0.venv\Scripts\python.exe" -c "import scrapy,playwright; from importlib.metadata import version; assert version('Scrapy') == '2.19.0' and version('playwright') == '1.66.0'" >nul 2>&1
 if errorlevel 1 (
   "%~dp0.venv\Scripts\python.exe" -m pip install -r "%~dp0requirements.txt" || goto fail
 )
