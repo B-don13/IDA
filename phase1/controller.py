@@ -139,7 +139,14 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         key=logical_url(issue['url'])
         if key in resolved:diagnostic({"event":"recovered_issue",**issue})
         else:unresolved[key]=issue
-    issues.extend(json.dumps(issue,ensure_ascii=False) for issue in unresolved.values())
+    for issue in unresolved.values():
+        if "Discovery stopped by user" in issue.get("error",""):
+            issue={"url":issue["url"],"status":"deferred",
+                   "reason":"Not visited because discovery was stopped"}
+        issues.append(json.dumps(issue,ensure_ascii=False))
+    if stopped():
+        diagnostic({"event":"discovery_interrupted","deferred":sum(
+            '"status": "deferred"' in issue for issue in issues)})
     for item in observed:
         parent=sources.get(logical_url(item["page_url"]))
         if parent is None:continue
@@ -230,7 +237,8 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         try:
                             cookies=context.cookies([p.url])
                             record=stream_original(p.url,dest,cookies,source_page=p.source_page,
-                                                   stopped=stopped,progress=lambda msg:progress(i,msg))
+                                                   stopped=stopped,progress=lambda msg:progress(i,msg),
+                                                   expected_suffix=p.extension_hint)
                         except requests.HTTPError as err:
                             # The official native browser request is a bounded
                             # fallback for providers needing browser-only auth.
