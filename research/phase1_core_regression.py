@@ -128,3 +128,14 @@ plain=extract('<html><title>Page</title><h1>Hi</h1><div class="section"><p>'+("l
 assert not plain.section and plan_paths([plain])[0].parent.as_posix()=="Uncategorized"
 assert render_template(ordinary,"{Site} - {Section} - {Heading}")=="Developer Library - Protocols - Lesson 2: Routing"
 print("IDA_GENERIC_SECTION_PASS semantic article section, breadcrumb grouping, site metadata and long-container exclusion")
+
+from phase1.resources import extract_candidates as source_assets
+image_parent=extract('<html><title>Site</title><h1>Article</h1></html>',"https://example.org/article")
+markup='<html><img src="/logo.svg" alt="Logo"><a href="/manual.pdf">Document</a></html>'
+assert len(source_assets(markup,image_parent))==1
+with_images=source_assets(markup,image_parent,include_images=True)
+assert len(with_images)==2 and any(p.url.endswith("logo.svg") and p.kind=="file" for p in with_images)
+picture=candidate({"url":"https://example.org/hidden-image","status":200,
+                   "content_type":"image/svg+xml","request_type":"fetch"},image_parent)
+assert picture.mime_type=="image/svg+xml" and plan_paths([picture])[0].suffix==".svg"
+print("IDA_INDIVIDUAL_IMAGES_PASS opt-in DOM inclusion and native response image classification")

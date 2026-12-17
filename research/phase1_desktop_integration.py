@@ -78,6 +78,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,'<h1>Sign in</h1><form method="post"><button>Sign in</button></form>')
         if p=="/unrelated":
             return self.send(200,"<h1>Outside book</h1>")
+        if p=="/inline-hidden.svg":
+            return self.send(200,'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"><rect width="14" height="14" fill="green"/></svg>',"image/svg+xml")
         if p=="/image.svg":
             return self.send(200,'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="blue"/></svg>',"image/svg+xml")
         if "fixture_session=authorized" not in self.headers.get("Cookie",""):
@@ -117,6 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         <link rel="canonical" href="{origin}{canonical}#unit-content"><style>body{{color:rgb(12,34,56)}}</style></head>
         <body><div id="unit"></div><div id="nav"></div><div id="frame"></div>
         <img src="/image.svg"><script>
+        setTimeout(()=>fetch("/inline-hidden.svg").then(r=>r.text()),1000);
         setTimeout(()=>{{document.title={json.dumps(title)};document.querySelector("#unit").innerHTML={json.dumps(unit)};}},1300);
         setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li></ol>')};}},2100);
         setTimeout(()=>{{document.querySelector("#nav").innerHTML={json.dumps(navigation)};}},3500);
@@ -402,6 +405,27 @@ try:
         assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES.encode("utf-8")
         assert file_results[0][0] is True
         record("file_only_without_singlefile",{"exact":True,"bytes":len(exact[0].read_bytes())})
+        # Individual original images are opt-in; retain the ordinary 9-row
+        # textbook inventory with the default off.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+path(3));app.include_images.set(True)
+        app.max_pages.set("1");app.max_depth.set("2")
+        app.destination.set(str(ROOT/"images"));root.update()
+        app.discover_btn.invoke();pump(120)
+        assert any(p.kind=="html" for p in app.pages)
+        image_rows={i for i,p in enumerate(app.pages) if p.kind=="file" and p.url.endswith(".svg")}
+        assert len(image_rows)==2,[(p.url,p.mime_type) for p in app.pages]
+        assert {app.pages[i].url.split("/")[-1] for i in image_rows}=={"image.svg","inline-hidden.svg"}
+        app.selected=image_rows;app.refresh()
+        app.acquire_btn.invoke();pump(90)
+        assert all(i in app.done for i in image_rows)
+        originals=list((ROOT/"images").rglob("*.svg"))
+        assert len(originals)==2 and all(b"<svg " in f.read_bytes() for f in originals)
+        assert not list((ROOT/"images").rglob("*.html"))
+        record("individual_images",{"opt_in":True,"image_count":2,"saved":len(originals),
+                                    "dom_and_network":True,"standalone_original_bytes":True})
+
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
