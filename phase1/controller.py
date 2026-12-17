@@ -12,6 +12,8 @@ from .receipt import Receipt
 from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
+from .streaming import stream_original
+import requests
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
 
@@ -209,25 +211,37 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         results[i]=(True,str(dest));progress(i,"Saved assembled media")
                         continue
                     if p.kind=="file":
-                        progress(i,"Retrieving original file with browser session")
-                        response=context.request.get(p.url,timeout=60000)
-                        if not response.ok:raise RuntimeError(f"Native file retrieval returned HTTP {response.status}")
-                        media=response.headers.get("content-type","").lower().split(";",1)[0]
-                        if media in ("text/html","application/xhtml+xml"):
-                            raise ValueError("Resource URL returned HTML instead of original file (possibly a login page)")
-                        size=response.headers.get("content-length")
-                        if size and int(size)>64000000:raise ValueError("File exceeds bounded native browser-request adapter; select streaming adapter")
-                        content=response.body()
-                        if not content:raise ValueError("Original resource is empty")
-                        if len(content)>64000000:raise ValueError("File exceeds bounded native browser-request adapter")
-                        dest.parent.mkdir(parents=True,exist_ok=True)
-                        fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)
+                        progress(i,"Streaming original file using Requests")
                         try:
-                            with os.fdopen(fd,"wb") as stream:stream.write(content)
-                            if os.name=="nt":os.rename(tmp,dest)
-                            else:os.link(tmp,dest)
-                        finally:Path(tmp).unlink(missing_ok=True)
-                        diagnostic({"event":"original_file_acquired","url":p.url,"bytes":len(content),"content_type":media,"source":p.source_page,"duration_ms":round((time.monotonic()-capture_started)*1000)})
+                            cookies=context.cookies([p.url])
+                            record=stream_original(p.url,dest,cookies,source_page=p.source_page,
+                                                   stopped=stopped,progress=lambda msg:progress(i,msg))
+                        except requests.HTTPError as err:
+                            # The official native browser request is a bounded
+                            # fallback for providers needing browser-only auth.
+                            if err.response is None or err.response.status_code not in (401,403):raise
+                            diagnostic({"event":"native_browser_request_fallback","url":p.url,"reason":"Cookie-auth HTTP access denied"})
+                            response=context.request.get(p.url,timeout=60000)
+                            if not response.ok:raise RuntimeError(f"Native file request returned HTTP {response.status}")
+                            media=response.headers.get("content-type","").lower().split(";",1)[0]
+                            if media in ("text/html","application/xhtml+xml"):
+                                raise ValueError("Native request returned HTML instead of original file")
+                            size=response.headers.get("content-length")
+                            if not size or int(size)>64000000:raise ValueError("Browser-only response too large or unknown size to buffer")
+                            content=response.body()
+                            if not content or len(content)>64000000:raise ValueError("Invalid native file response")
+                            dest.parent.mkdir(parents=True,exist_ok=True)
+                            fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)
+                            try:
+                                with os.fdopen(fd,"wb") as stream:stream.write(content)
+                                if os.name=="nt":os.rename(tmp,dest)
+                                else:os.link(tmp,dest)
+                            finally:Path(tmp).unlink(missing_ok=True)
+                            record={"engine":"playwright_native_fallback","bytes":len(content),
+                                    "content_type":media,"streamed":False}
+                        diagnostic({"event":"original_file_acquired","url":p.url,**record,
+                                    "source":p.source_page,
+                                    "duration_ms":round((time.monotonic()-capture_started)*1000)})
                         try:output_receipt.record(rel,p)
                         except (OSError,ValueError) as exc:
                             diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})

@@ -35,3 +35,6 @@ Use **Pick metadata from page** to open the current page in Chrome intentionally
 
 ## Network-observed resources
 Native Playwright response events expose supported PDF/Office/media/caption MIME types even for extensionless URLs loaded by page scripts. IDA inventories them alongside DOM resources, preserving original source page and choosing a file suffix from the declared content-type. This is qualified in a synthetic site only; hidden resources blocked by access controls, encrypted media and unsupported MIME responses are not downloaded automatically. Existing Scrapy navigation and SingleFile HTML capture are unchanged.
+
+## Original file streaming
+IDA delegates ordinary HTTP file transfer to the established Requests 2.34.2 streaming client, inheriting only matching authorized browser cookies. It writes chunkwise to a temporary file before atomically saving, with cancellation. For 401/403 responses, a bounded native Playwright request is a compatibility fallback for small explicitly sized resources. No custom HTTP downloader engine. Sites with non-cookie authentication or inaccessible files are reported, not silently omitted.
