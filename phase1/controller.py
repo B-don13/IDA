@@ -115,7 +115,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         if reason!="finished":issues.append("Crawler stopped: "+str(reason))
                 except Exception as exc:issues.append(str(exc))
             code=proc.wait()
-    if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
+    if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}). Worker output: "+repr(diagnostics[-12:])[:2300])
     unresolved={}
     for issue in pending:
         key=logical_url(issue['url'])
