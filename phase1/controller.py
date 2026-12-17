@@ -10,6 +10,7 @@ from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url
 from .receipt import Receipt
 from .resources import extract_candidates
+from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
@@ -41,6 +42,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
     args=[sys.executable,"-m","phase1.scrapy_discovery",start,scope,endpoint,"--max-pages",str(max_pages),"--max-depth",str(max_depth)]
     pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set();started=time.monotonic()
+    observed=[];sources={}
     with tempfile.TemporaryDirectory(prefix="ida-discovery-") as workdir:
         if seeds is not None:
             seed_file=Path(workdir)/"retry-seeds.json";seed_file.write_text(json.dumps(seeds),encoding="utf-8")
@@ -83,6 +85,8 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         if textbook_route(r["url"]) and not p.wgu:
                             diagnostic({"event":"navigation_only","url":r["url"]})
                             continue
+                        for alias in (logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url):
+                            sources[alias]=p
                         resolved.update([logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url])
                         diagnostic({"event":"accepted_request","requested_url":r.get("requested_url",r["url"]),"identity":p.url})
                         if p.url in pages:
@@ -96,6 +100,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                                 pages[resource.url]=resource
                                 diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
                         progress(f"Discovered {len(pages)} unique resources/pages")
+                    elif prefix=="IDA_RESOURCE":observed.append(json.loads(data))
                     elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
                     elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
                         event=json.loads(data)
@@ -119,6 +124,18 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         if key in resolved:diagnostic({"event":"recovered_issue",**issue})
         else:unresolved[key]=issue
     issues.extend(json.dumps(issue,ensure_ascii=False) for issue in unresolved.values())
+    for item in observed:
+        parent=sources.get(logical_url(item["page_url"]))
+        if parent is None:continue
+        resource=observed_candidate(item,parent)
+        if resource is None:continue
+        current=pages.get(resource.url)
+        if current is None:
+            pages[resource.url]=resource
+            diagnostic({"event":"network_resource_candidate","url":resource.url,"source":parent.url,"mime":resource.mime_type})
+        elif current.kind=="file" and not current.mime_type:
+            from dataclasses import replace
+            pages[resource.url]=replace(current,mime_type=resource.mime_type,observed_method="dom_and_response")
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
     return sort_pages(pages.values()),issues

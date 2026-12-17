@@ -1,0 +1,59 @@
+"""Read-only resource candidates from native Playwright response events.
+
+A network response is evidence of a possible resource, not proof that IDA
+can acquire or decode it. Playwright owns observation and Scrapy owns traversal.
+"""
+from urllib.parse import urlsplit,urlunsplit
+from pathlib import PurePosixPath
+from .metadata import Page
+
+MIME_SUFFIX={
+    "application/pdf":".pdf",
+    "application/zip":".zip",
+    "application/epub+zip":".epub",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document":".docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation":".pptx",
+    "application/msword":".doc",
+    "application/vnd.ms-excel":".xls",
+    "application/vnd.ms-powerpoint":".ppt",
+    "video/mp4":".mp4",
+    "video/webm":".webm",
+    "audio/mpeg":".mp3",
+    "audio/mp4":".m4a",
+    "audio/aac":".aac",
+    "audio/ogg":".ogg",
+    "audio/wav":".wav",
+    "text/vtt":".vtt",
+    "application/x-subrip":".srt",
+    "application/vnd.apple.mpegurl":".m3u8",
+    "application/x-mpegurl":".m3u8",
+    "application/dash+xml":".mpd",
+}
+STREAM_TYPES={"application/vnd.apple.mpegurl","application/x-mpegurl","application/dash+xml"}
+
+def normalized_mime(value):
+    return (value or "").split(";",1)[0].strip().lower()
+
+def plausible_record(data):
+    url=data.get("url","")
+    split=urlsplit(url)
+    mime=normalized_mime(data.get("content_type",""))
+    status=data.get("status",0)
+    return (split.scheme in ("http","https") and bool(split.netloc)
+            and 200 <= int(status) < 400 and mime in MIME_SUFFIX)
+
+def candidate(data,source):
+    if not plausible_record(data):return None
+    split=urlsplit(data["url"])
+    url=urlunsplit((split.scheme,split.netloc,split.path,split.query,""))
+    mime=normalized_mime(data["content_type"])
+    extension=MIME_SUFFIX[mime]
+    name=PurePosixPath(split.path).name or "Observed resource"
+    if not name or name in (".",".."):name="Observed resource"
+    # Keep source name for ordinary human browsing; the output planner adds
+    # an extension based on the actual response MIME when absent.
+    return Page(url,name,name,source.section,source.course,source.wgu,
+                kind="media" if mime in STREAM_TYPES else "file",
+                source_page=source.url,custom=dict(source.custom),
+                mime_type=mime,observed_method="playwright_response")

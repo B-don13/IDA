@@ -69,3 +69,17 @@ with TemporaryDirectory() as d:
     none=extract(fixture(lesson,"Course Introduction","Other"),lesson,{"Topic":".missing"})
     assert none.custom["Topic"]==""
 print("IDA_PRESET_PASS custom CSS, reusable named profile, missing selector fallback and template")
+
+from phase1.observed import candidate,plausible_record
+source=extract("<html><title>Generic Course</title><h1>Page</h1></html>","https://example.org/topic")
+headless={"url":"https://example.org/file/id123","status":200,"content_type":"application/pdf","request_type":"fetch"}
+assert plausible_record(headless)
+new=candidate(headless,source)
+assert new.kind=="file" and new.mime_type=="application/pdf" and new.source_page==source.url
+assert plan_paths([new])[0].suffix==".pdf"
+assert candidate({**headless,"content_type":"text/html"},source) is None
+assert candidate({**headless,"status":403},source) is None
+assert candidate({**headless,"content_type":"application/json"},source) is None
+stream=candidate({**headless,"content_type":"application/vnd.apple.mpegurl"},source)
+assert stream.kind=="media" and plan_paths([stream])[0].suffix==".mp4"
+print("IDA_OBSERVED_PASS native response MIME classification, extensionless PDF, stream output, unsupported exclusion")

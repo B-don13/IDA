@@ -55,7 +55,7 @@ LESSON_READY = r"""() => {
 }"""
 GENERIC_READY = r"""() => {
     const title=document.title.trim(),heading=document.querySelector('h1')?.textContent?.trim();
-    return Boolean(document.body&&(heading||(title&&!/^(Course\s*\|?|Loading[.…]*)$/i.test(title)))&&!document.querySelector('input[type=password]'));
+    return Boolean(document.body&&(heading||(title&&!/^(Course\s*\|?|Loading[.…]*)$/i.test(title)))&&!document.querySelector('input[type=password]')&&!document.querySelector('[aria-busy="true"]'));
 }"""
 
 def needs_lesson(page,expected_url):

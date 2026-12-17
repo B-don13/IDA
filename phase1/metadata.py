@@ -27,6 +27,8 @@ class Page:
     modified: str = ""
     link_text: str = ""
     custom: dict = field(default_factory=dict)
+    mime_type: str = ""
+    observed_method: str = ""
 
 def extract(content, url, selectors=None):
     doc = html.fromstring(content)
@@ -85,7 +87,9 @@ def output_extension(page):
     if page.kind=="media":return ".mp4"
     if page.kind=="file":
         ext=PurePosixPath(urlsplit(page.url).path).suffix.lower()
-        return ext if re.fullmatch(r"\.[a-z0-9]{1,10}",ext) else ".bin"
+        if re.fullmatch(r"\.[a-z0-9]{1,10}",ext):return ext
+        from .observed import MIME_SUFFIX
+        return MIME_SUFFIX.get(page.mime_type.lower(),".bin")
     return ".html"
 
 def relative_path(page, *, section_folders=True, use_heading=True, last_section="", filename_template="",folder_template=""):

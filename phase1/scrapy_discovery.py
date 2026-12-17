@@ -55,6 +55,19 @@ class ExistingBrowserMiddleware:
         if self.page is None or self.page.is_closed():self.page=await context.new_page(background=True)
         page=self.page
         started=time.monotonic()
+        observed=[]
+        def on_response(response):
+            try:
+                kind=response.request.resource_type
+                if kind not in ("media","xhr","fetch","texttrack","other","document"):return
+                content_type=response.headers.get("content-type","")
+                if not content_type:return
+                from .observed import plausible_record
+                item={"url":response.url,"status":response.status,
+                      "content_type":content_type,"request_type":kind}
+                if plausible_record(item):observed.append(item)
+            except Exception:pass
+        page.on("response",on_response)
         try:
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
@@ -63,13 +76,15 @@ class ExistingBrowserMiddleware:
             content=await wait_async(page,request.url)
             if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
+            for asset in {v["url"]:v for v in observed}.values():
+                print("IDA_RESOURCE "+json.dumps({"page_url":logical_url(page.url),**asset}),flush=True)
             print("IDA_TIMING "+json.dumps({"event":"page_rendered","url":request.url,"resolved_url":page.url,"duration_ms":round((time.monotonic()-started)*1000)}),flush=True)
             return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
             print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
             raise
         finally:
-            pass  # Native Playwright tab reused across sequential Scrapy requests.
+            page.remove_listener("response",on_response)  # No leakage to the next reused tab navigation.
     def close(self,spider,reason):
         if self.loop is not None:
             async def disconnect():
