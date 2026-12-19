@@ -266,6 +266,7 @@ class App:
             "or a specific folder address (https://example.com/guides/) to limit "
             "discovery to that section. Course identification is based on recognized "
             "URL layouts; other sites may need a manual scope.\n\n"
+            "IDA also tries clearly labelled Load more controls that reveal additional links. Unresolved or ambiguous controls are reported rather than assumed complete.\n\n"
             "The maximum pages/depth and exclusions are under Crawl limits. Changing "
             "discovery scope requires discovery; changing type, search, group, "
             "selection, filename or folder templates works on the existing inventory.",
