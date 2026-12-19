@@ -24,12 +24,27 @@ def build_fixture(ffmpeg, directory):
          "-f","lavfi","-i","sine=frequency=650:sample_rate=44100",
          "-t","3","-c:v","libx264","-pix_fmt","yuv420p","-g","8","-keyint_min","8","-sc_threshold","0",
          "-c:a","aac","-b:a","48k","-f","dash","-seg_duration","1","-use_template","1","-use_timeline","0",
-         "-adaptation_sets","id=0,streams=v id=1,streams=a",str(mpd)]
-    subprocess.run(cmd,check=True,timeout=45)
+         "-adaptation_sets","id=0,streams=v id=1,streams=a",mpd.name]
+    # Use a relative output URL in the fixture directory. FFmpeg's DASH
+    # muxer derives segment paths from that URL; a Windows absolute path
+    # containing backslashes can publish a valid MPD but write segments
+    # elsewhere. Validate the exact manifest init names before HTTP tests.
+    subprocess.run(cmd,cwd=target,check=True,timeout=45)
     from xml.etree import ElementTree as ET
     root=ET.parse(mpd).getroot();ns={"m":"urn:mpeg:dash:schema:mpd:2011"}
     sets=root.findall(".//m:AdaptationSet",ns)
     assert len(sets)==2 and {s.get("contentType") for s in sets}=={"audio","video"}
+    names=sorted(p.name for p in target.iterdir())
+    for aset in sets:
+        for rep in aset.findall("m:Representation",ns):
+            template=rep.find("m:SegmentTemplate",ns)
+            if template is None:template=aset.find("m:SegmentTemplate",ns)
+            assert template is not None, names
+            rid=rep.get("id")
+            init=template.get("initialization").replace("$RepresentationID$",rid)
+            assert (target/init).is_file(), {"missing_init":init,"files":names,"manifest":mpd.read_text()}
+            prefix=template.get("media").replace("$RepresentationID$",rid).split("$Number",1)[0]
+            assert any(n.startswith(prefix) for n in names), {"missing_media_prefix":prefix,"files":names}
     return mpd
 
 
@@ -40,6 +55,8 @@ def main():
     ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
     with TemporaryDirectory() as temp:
         mpd=build_fixture(ffmpeg,temp)
+        (out/"fixture-manifest.mpd").write_bytes(mpd.read_bytes())
+        (out/"fixture-files.json").write_text(json.dumps(sorted(p.name for p in mpd.parent.iterdir()),indent=2),encoding="utf-8")
         requests=[]
         class Handler(SimpleHTTPRequestHandler):
             def __init__(self,*args,**kwargs):super().__init__(*args,directory=temp,**kwargs)
@@ -48,7 +65,7 @@ def main():
                 path=urlsplit(self.path).path
                 allowed=("ida_proof=authorized" in self.headers.get("Cookie","") and
                          self.headers.get("Referer")==origin+"/lesson")
-                requests.append({"path":path,"authorized":allowed})
+                requests.append({"path":path,"authorized":allowed,"fixture_file_exists":Path(self.translate_path(path)).is_file()})
                 if not allowed:self.send_error(403,"Authorized fixture session required");return
                 return super().do_GET()
         server=ThreadingHTTPServer(("127.0.0.1",0),Handler)

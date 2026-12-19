@@ -7,7 +7,10 @@ permissions:
   contents: read
 jobs:
   prove:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
@@ -21,5 +24,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: IDA-Separate-Media-Proof
+          name: IDA-Separate-Media-Proof-${{ matrix.os }}
           path: ida-separate-media-evidence/
