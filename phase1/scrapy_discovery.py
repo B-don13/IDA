@@ -17,7 +17,7 @@ from twisted.internet.threads import deferToThread
 from .readiness import wait_async
 from .identity import logical_url
 from .scope import inside, scope_pattern, course_alias_pattern
-from .curriculum import observed_course_aliases
+from .curriculum import observed_course_aliases,observed_course_lesson_ids
 from scrapy.downloadermiddlewares.retry import get_retry_request
 
 class ExistingBrowserMiddleware:
@@ -121,6 +121,7 @@ class WebsiteSpider(CrawlSpider):
         self.include_images=bool(include_images)
         self.scope=scope
         self.lecture_aliases=set(lecture_aliases or ())
+        self.advertised_lesson_ids=set()
         # Native Scrapy LinkExtractor deny expressions for owner-supplied literal terms.
         self.exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
         allowed=[scope_pattern(scope)]
@@ -142,9 +143,12 @@ class WebsiteSpider(CrawlSpider):
         if self.stop_requested.is_set():raise CloseSpider("ida_stopped")
         aliases=observed_course_aliases(response.text,response.url,self.scope,self.lecture_aliases)
         new=aliases-self.lecture_aliases
-        if new:
-            self.lecture_aliases.update(new)
-            print("IDA_CURRICULUM "+json.dumps({"url":response.url,"aliases":sorted(new)}),flush=True)
+        self.lecture_aliases.update(new)
+        lesson_ids=observed_course_lesson_ids(response.text,response.url,self.scope,self.lecture_aliases)
+        new_ids=lesson_ids-self.advertised_lesson_ids
+        if new or new_ids:
+            self.advertised_lesson_ids.update(new_ids)
+            print("IDA_CURRICULUM "+json.dumps({"url":response.url,"aliases":sorted(new),"lesson_ids":sorted(new_ids,key=int)}),flush=True)
         yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text}
     def page_error(self,failure):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)

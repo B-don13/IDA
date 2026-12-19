@@ -20,27 +20,41 @@ def resource_type(page):
     """Human-readable type; HLS captions are not MP4 movies."""
     if page.kind=="html":return "Web page"
     uri=urlsplit(page.url)
-    suffix=PurePosixPath(uri.path).suffix.lower()
+    url_suffix=PurePosixPath(uri.path).suffix.lower()
     hint=(getattr(page,"extension_hint","") or "").lower()
     mime=(getattr(page,"mime_type","") or "").split(";",1)[0].lower()
+    from .observed import MIME_SUFFIX
+    attachment_suffix=PurePosixPath((getattr(page,"download_name","") or "").replace("\\","/")).suffix.lower()
+    # Network-observed MIME and attachment name are stronger than an opaque
+    # endpoint or a provisional link label. A real .docx download must appear
+    # in the Document filter even if its URL has no extension.
+    known=_EXT_DOC|_EXT_SUB|_EXT_AUDIO|_EXT_VIDEO|_EXT_IMAGE|_EXT_ARCHIVE|{".m3u8",".mpd"}
+    suffix=(MIME_SUFFIX.get(mime) or (".txt" if mime=="text/plain" else "") or
+            next((s for s in (attachment_suffix,url_suffix,hint) if s in known),""))
     from .media_kind import caption_playlist
     if caption_playlist(page):
         return "Subtitles"
     if suffix in _EXT_SUB or mime in ("text/vtt","application/x-subrip"):
         return "Subtitles"
-    if suffix==".m3u8" or suffix==".mpd" or "mpegurl" in mime or mime=="application/dash+xml":
+    if suffix in (".m3u8",".mpd") or (page.kind=="media" and url_suffix in (".m3u8",".mpd")) or "mpegurl" in mime or mime=="application/dash+xml":
         return "Stream"
-    if suffix in _EXT_VIDEO or mime.startswith("video/") or hint in _EXT_VIDEO:
+    if suffix in _EXT_VIDEO or mime.startswith("video/"):
         return "Video"
-    if suffix in _EXT_AUDIO or mime.startswith("audio/") or hint in _EXT_AUDIO:
+    if suffix in _EXT_AUDIO or mime.startswith("audio/"):
         return "Audio"
-    if suffix in _EXT_DOC or mime in ("application/pdf","text/plain") or hint in _EXT_DOC:
+    if suffix in _EXT_DOC or mime in ("application/pdf","text/plain"):
         return "Document"
     if suffix in _EXT_IMAGE or mime.startswith("image/"):
         return "Image"
-    if suffix in _EXT_ARCHIVE or hint in _EXT_ARCHIVE:
+    if suffix in _EXT_ARCHIVE:
         return "Archive"
     return "Other file"
+
+def inventory_group(page):
+    """Source group, independent of the chosen output folder and file name."""
+    course=(page.course or "").strip()
+    section=(page.section or "").strip() or "Uncategorized"
+    return f"{course} / {section}" if course else section
 
 def natural_key(value):
     return tuple((1,int(part)) if part.isdigit() else (0,part.casefold())
@@ -58,7 +72,7 @@ def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
         kind=resource_type(p)
         if "All types" not in accepted_types and kind not in accepted_types:continue
         if selected_only and i not in selected:continue
-        if group and str(path.parent)!=group:continue
+        if group and inventory_group(p)!=group:continue
         if phrase:
             hay=" ".join([p.heading,p.title,p.section,p.course,p.url,str(path),kind]).casefold()
             if phrase not in hay:continue

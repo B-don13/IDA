@@ -8,6 +8,7 @@ from phase1.app import App
 from phase1.controller import BRIDGE_ID
 from phase1.session import NAME as SESSION_NAME
 from phase1.picker import PICK_SCRIPT
+from research.ida_document_fixtures import PDF_BYTES, DOCX_BYTES
 # Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=8
@@ -23,7 +24,6 @@ def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Cour
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
 PDF_PATH=path(1)+"/handout.pdf"
-PDF_BYTES="%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n"
 TOTAL=N+1
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p=="/public/opaque-document":return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/fileattachment":
-            return self.send(200,b"PK-IDA-ORIGINAL-DOCX","application/octet-stream",
+            return self.send(200,DOCX_BYTES,"application/octet-stream",
                 headers=(("Content-Disposition","attachment; filename*=UTF-8''Unit%20Instructions.docx"),))
         if p=="/public/captions.vtt":return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic caption.\n","text/vtt")
         if p=="/public/caption-hls/textstream_eng=1000.m3u8":
@@ -354,12 +354,20 @@ try:
         app.sort_by("heading");assert set(app.visible_rows)==set(documents)
         app.clear_filters();app.select(False)
         assert not app.selected and len(app.visible_rows)==TOTAL
-        target_group=str(app.paths[0].parent)
-        assert target_group!="."
+        from phase1.inventory_view import inventory_group, resource_type
+        target_group=inventory_group(app.pages[0])
         app.group.set(target_group)
         app.select_group()
-        assert app.selected=={i for i,rel in enumerate(app.paths) if str(rel.parent)==target_group}
+        group_ids={i for i,p in enumerate(app.pages) if inventory_group(p)==target_group}
+        assert app.selected==group_ids
         assert app.group_only.get() and set(app.visible_rows)==app.selected
+        # Section selection is source-based even if the owner chooses an
+        # entirely different destination folder structure after discovery.
+        app.folder_template.set("All resources");root.update()
+        assert all(str(rel.parent)=="All resources" for rel in app.paths)
+        assert app.group.get()==target_group and set(app.visible_rows)==group_ids
+        app.select_group();assert app.selected==group_ids
+        app.folder_template.set("");root.update()
         app.clear_filters();app.select(False)
         app.search_text.set("Unit 3");root.update()
         assert app.visible_rows and all("unit 3" in (app.pages[i].heading+" "+app.pages[i].title+" "+str(app.paths[i])).lower() for i in app.visible_rows)
@@ -417,7 +425,7 @@ try:
         record("remaining_acquisition",{"status":app.status.get(),"saved":len(app.done)})
         assert (ROOT/"outputs"/SESSION_NAME).exists()
         retrieved=list((ROOT/"outputs").rglob("*.pdf"))
-        assert len(retrieved)==1 and retrieved[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        assert len(retrieved)==1 and retrieved[0].read_bytes()==PDF_BYTES
         record("original_file",{"path":str(retrieved[0].relative_to(ROOT)),"bytes":len(retrieved[0].read_bytes()),"exact":True})
         assert len(app.done)==TOTAL
         assert len(list((ROOT/"outputs").rglob("*.html")))==N
@@ -497,6 +505,7 @@ try:
         assert len(app.pages)==10 and {p.kind for p in app.pages}=={"html","file","media"}
         assert any(p.url.endswith("/public/part2") and p.section=="Guides" for p in app.pages)
         assert any(p.url.endswith("/public/fileattachment") and p.download_name=="Unit Instructions.docx" for p in app.pages)
+        assert resource_type(next(p for p in app.pages if p.url.endswith("/public/fileattachment")))=="Document"
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         assert not app.selected and app.acquire_btn.instate(["disabled"])
@@ -508,12 +517,13 @@ try:
         assert (ROOT/"public_outputs"/"Guides"/"Another public document.html").exists()
         attachments=list((ROOT/"public_outputs").rglob("*.docx"))
         assert len(attachments)==1 and attachments[0].name=="Unit Instructions.docx"
-        assert attachments[0].read_bytes()==b"PK-IDA-ORIGINAL-DOCX"
+        assert attachments[0].read_bytes()==DOCX_BYTES
         large=list((ROOT/"public_outputs").rglob("*.bin"))
         assert len(large)==1 and large[0].stat().st_size==70*1024*1024
         pdf=list((ROOT/"public_outputs").rglob("*.pdf"))
-        assert len(pdf)==2 and all(x.read_bytes()==PDF_BYTES.encode("utf-8") for x in pdf)
+        assert len(pdf)==2 and all(x.read_bytes()==PDF_BYTES for x in pdf)
         assert any(x.name=="opaque-document.pdf" for x in pdf)
+        record("valid_document_fixture_bytes",{"pdf":len(PDF_BYTES),"docx":len(DOCX_BYTES),"exact_original_files":3})
         tracks=list((ROOT/"public_outputs").rglob("*.vtt"))
         assert len(tracks)==2 and all(x.read_text(encoding="utf8").startswith("WEBVTT") for x in tracks)
         direct=next(x for x in tracks if x.name=="Public Resource Index - en subtitles.vtt")
@@ -548,7 +558,7 @@ try:
                 file_results=executor.submit(app_controller.capture,[file_only],plan_paths([file_only]),ROOT/"original_only",ep).result(timeout=90)
         finally:app_controller.BRIDGE_ID=invalid_bridge
         exact=list((ROOT/"original_only").rglob("*.pdf"))
-        assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES.encode("utf-8")
+        assert len(exact)==1 and exact[0].read_bytes()==PDF_BYTES
         assert file_results[0][0] is True
         record("file_only_without_singlefile",{"exact":True,"bytes":len(exact[0].read_bytes())})
         # Individual original images are opt-in; retain the ordinary 9-row
@@ -614,7 +624,7 @@ try:
         app.selected={row};app.refresh();app.acquire_btn.invoke();pump(90)
         assert row in app.done and app.paths[row].suffix==".pdf"
         actual=ROOT/"extensionless"/app.paths[row]
-        assert actual.read_bytes()==PDF_BYTES.encode("utf8")
+        assert actual.read_bytes()==PDF_BYTES
         before_requests=extensionless_requests
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -639,7 +649,7 @@ try:
         signed_generation="fresh"
         app.selected={row};app.refresh();app.acquire_btn.invoke();pump(90)
         assert row in app.done,app.row_status
-        assert (ROOT/"signed-renewal"/app.paths[row]).read_bytes()==PDF_BYTES.encode("utf8")
+        assert (ROOT/"signed-renewal"/app.paths[row]).read_bytes()==PDF_BYTES
         assert any(e["event"]=="resource_locator_refreshed" for e in app.diagnostics)
         assert signed_requests==2
         before_requests=signed_requests
@@ -662,10 +672,15 @@ try:
         assert foreign_course_requests==0
         assert app.report_data()["discovered_with"]["scope"]==origin+"/courses/417695/"
         assert len(app.lecture_aliases)==6
+        capped_coverage=app.report_data()["course_coverage"]
+        assert capped_coverage["advertised_count"]==6 and capped_coverage["discovered_advertised_count"]<6
+        assert len(capped_coverage["unvisited_lesson_ids"])==6-capped_coverage["discovered_advertised_count"]
+        assert app.coverage_label.winfo_viewable() and "/ 6 lessons discovered" in app.coverage_label.cget("text")
         capped=app.report_data()["discovered_with"]["max_pages"]
         app.max_pages.set("100");root.update()
         assert app.report_data()["discovered_with"]["max_pages"]==capped
         assert not app.report_data()["inventory_matches_input"]
+        assert app.report_data()["course_coverage"]==capped_coverage
         # Fresh scan with a sufficient budget gives the independently enumerated curriculum.
         app.discover_btn.invoke();pump(120)
         assert {p.url for p in app.pages}=={origin+"/courses/enrolled/417695"}|{origin+f"/courses/417695/lectures/{i}" for i in range(1,7)}
@@ -674,6 +689,16 @@ try:
         assert all(p.heading==f"Lesson {p.url.rsplit('/',1)[1]}" for p in app.pages if "/lectures/" in p.url)
         assert not app.discovery_issues and foreign_course_requests==0
         assert not app.selected
+        full_coverage=app.report_data()["course_coverage"]
+        assert full_coverage["advertised_count"]==6 and full_coverage["discovered_advertised_count"]==6
+        assert full_coverage["saved_advertised_count"]==0 and not full_coverage["unvisited_lesson_ids"]
+        assert "6 / 6 lessons discovered" in app.coverage_label.cget("text")
+        # Persist the actual outline denominator and recompute from the verified
+        # resumed inventory, not the current form or the number of resources.
+        app.load_session(str(ROOT/"course_scope"/SESSION_NAME));root.update()
+        assert app.report_data()["course_coverage"]==full_coverage
+        assert "6 / 6 lessons discovered" in app.coverage_label.cget("text")
+        record("observed_course_lesson_coverage",{"capped":capped_coverage,"full":full_coverage,"resume_preserved":True})
         # Built-in field edits must update cached paths with no new navigation.
         previous_events=len(app.diagnostics)
         app.name_template.set("{Heading} - {Site}")

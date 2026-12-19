@@ -1,7 +1,7 @@
 """Fast pure checks for the IDA discovery inventory view without any network."""
 from pathlib import PurePosixPath
 from phase1.metadata import Page
-from phase1.inventory_view import FILTER_TYPES,resource_type,visible_indexes
+from phase1.inventory_view import FILTER_TYPES,resource_type,visible_indexes,inventory_group
 
 base="https://courses.example.test/"
 html=Page(base+"course/lesson","Lesson 1","Lesson 1","Getting Started","Python",False,kind="html")
@@ -32,7 +32,14 @@ assert visible_indexes(pages,paths,set(),type_filter="Subtitles")==[3,6]
 assert visible_indexes(pages,paths,set(),type_filter="Document")==[5]
 assert visible_indexes(pages,paths,{1,5,7},selected_only=True)==[1,5,7]
 assert visible_indexes(pages,paths,set(),search="lesson 1")==[0,1]
-assert visible_indexes(pages,paths,set(),group="Java/Getting Started")==[2]
+assert visible_indexes(pages,paths,set(),group="Java / Getting Started")==[2]
+flat=[PurePosixPath(f"{i}.html") for i in range(len(pages))]
+assert visible_indexes(pages,flat,set(),group="Java / Getting Started")==[2]
+assert visible_indexes(pages,flat,set(),group="Python / Getting Started")==[0,1,3,4,5,6,7]
+assert inventory_group(pictures)=="Python / Getting Started"
+assert resource_type(Page(base+"opaque", "Attachment","Attachment","","",False,kind="file",mime_type="application/octet-stream",download_name="Instructions.docx"))=="Document"
+assert resource_type(Page(base+"video_download", "Attachment","Attachment","","",False,kind="file",mime_type="application/pdf",extension_hint=".mp4"))=="Document"
+assert resource_type(Page(base+"download.php", "Video","Video","","",False,kind="file",extension_hint=".mp4"))=="Video"
 assert visible_indexes(pages,paths,set(),sort_field="heading")[0] in range(len(pages))
 assert set(visible_indexes(pages,paths,set(),sort_field="heading",descending=True))==set(all_ids)
 assert visible_indexes(pages,paths,set(),type_filter="Video",search="lesson 1")==[1]
@@ -49,3 +56,4 @@ assert set(result)=={1,17,1650}
 assert chosen=={1,17,1650}
 assert len(visible_indexes(big,big_paths,chosen))==1700
 print("IDA_INVENTORY_VIEW_PASS type classification, subtype guard, 1700 stable indexes, search, sort, selection and group filtering")
+

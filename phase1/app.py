@@ -11,16 +11,17 @@ from .metadata import Page, plan_paths, render_template
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
-from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key
+from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key,inventory_group
 from .media_kind import caption_playlist
 from .file_output import provisional_file_type
+from .curriculum import course_coverage
 
 class App:
     def __init__(self,root):
         self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1380,root.winfo_screenwidth()-60)}x{min(780,root.winfo_screenheight()-125)}+20+20");root.minsize(950,560)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
-        self.inventory_key=None;self.discovered_input_key=None;self.lecture_aliases=set();self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
+        self.inventory_key=None;self.discovered_input_key=None;self.lecture_aliases=set();self.advertised_lesson_ids=set();self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
@@ -124,6 +125,8 @@ class App:
         ttk.Label(metrics,text="Double-click a row for full resource details.").pack(side="left")
         ttk.Label(metrics,textvariable=self.selection_summary).pack(side="right")
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
+        self.inventory_grid=grid
+        self.coverage_label=ttk.Label(body)
         self.tree=ttk.Treeview(grid,columns=("selected","type","heading","path","status"),show="headings",selectmode="none")
         self.columns=[("selected","Save",60),("type","Type",95),("heading","Page / resource",245),
                       ("path","Output file (preview)",340),("status","Status",140)]
@@ -438,10 +441,20 @@ class App:
             if self.inventory_key!=self.input_key():self.status.set("Address, scope or crawl limits changed. Discover again before acquisition.")
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
+    def lesson_coverage(self):
+        scope=self.discovered_input_key[1] if self.discovered_input_key else ""
+        return course_coverage(scope,self.pages,self.advertised_lesson_ids,self.lecture_aliases,self.done)
+    def coverage_text(self):
+        coverage=self.lesson_coverage()
+        if coverage is None:return ""
+        if coverage["advertised_count"] is None:
+            return f"Course outline total unknown — {coverage['discovered_lesson_count']} lessons discovered"
+        return (f"Observed outline: {coverage['discovered_advertised_count']} / {coverage['advertised_count']} "
+                f"lessons discovered · {coverage['saved_advertised_count']} saved")
     def report_data(self):
         keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
         discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
-        return {"version":__version__,"discovered_with":discovered_with,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -454,7 +467,7 @@ class App:
         folder=self.destination.get().strip()
         if not folder:return
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
-              "scope_resolved":self.inventory_key[1],"lecture_aliases":sorted(self.lecture_aliases),"name_mode":self.name_mode.get(),
+              "scope_resolved":self.inventory_key[1],"lecture_aliases":sorted(self.lecture_aliases),"advertised_lesson_ids":sorted(self.advertised_lesson_ids,key=int),"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
               "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,
               "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
@@ -491,6 +504,7 @@ class App:
         self.inventory_key=self.input_key()
         self.discovered_input_key=self.inventory_key
         self.lecture_aliases=set(data.get("lecture_aliases",[]))
+        self.advertised_lesson_ids={str(v) for v in data.get("advertised_lesson_ids",[]) if str(v).isdigit()}
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
         self.done={i for i,(p,rel,sel,done) in enumerate(rows) if done}
@@ -512,16 +526,16 @@ class App:
         self.status.set(f"Selected {len(self.selected)} of {len(self.pages)} discovered resources.")
     def select_group(self):
         if self.active:return
-        folder=self.group.get()
-        if not folder:return
-        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder}
+        group=self.group.get()
+        if not group:return
+        self.selected={i for i,p in enumerate(self.pages) if inventory_group(p)==group}
         self.search_text.set("")
         self.type_filter.set("All types")
         self.selected_only.set(False)
         self.group_only.set(True)
         self.refresh()
         self.tree.yview_moveto(0)
-        self.status.set(f"Selected only {len(self.selected)} resources in: {folder}")
+        self.status.set(f"Selected only {len(self.selected)} resources in: {group}")
     def browse_groups(self):
         if not self.pages:return
         dialog=tk.Toplevel(self.root)
@@ -544,7 +558,7 @@ class App:
         horizontal.pack(side="bottom",fill="x")
         vertical.pack(side="right",fill="y")
         choices.pack(side="left",fill="both",expand=True)
-        all_groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
+        all_groups=sorted({inventory_group(p) for p in self.pages},key=natural_key)
         current=[]
         def filter_groups(*_):
             nonlocal current
@@ -607,7 +621,12 @@ class App:
         self.refresh()
     def show_issues(self):
         failed,deferred=issue_counts(self.discovery_issues)
-        summary=f"{len(self.pages)} discovered, {len(self.done)} saved; {failed} failures, {deferred} deferred. Scope: {self.input_key()[1]}\nUnresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
+        scope=self.discovered_input_key[1] if self.discovered_input_key else "(no completed discovery)"
+        coverage=self.coverage_text()
+        summary=f"{len(self.pages)} discovered, {len(self.done)} saved; {failed} failures, {deferred} deferred. Inventory scope: {scope}\n"
+        if coverage:summary+=coverage+". Counts reflect the observed outline only, not proof of a complete course.\n"
+        if self.discovered_input_key and self.discovered_input_key!=self.input_key():summary+="Current discovery settings differ from this inventory.\n"
+        summary+="Unresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
         win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
         field=tk.Text(win,wrap="word");field.pack(fill="both",expand=True,padx=8,pady=8)
         field.insert("1.0",summary+"\n\n".join(self.discovery_issues+self.operation_errors+[f"{self.pages[i].heading}: {s}" for i,s in self.row_status.items() if s.startswith("Failed")]));field.configure(state="disabled")
@@ -660,7 +679,7 @@ class App:
                 used.add(str(actual).casefold());self.paths[i]=actual
                 if self.locked_paths is not None:self.locked_paths[p.url]=actual
         if hasattr(self,"group_box"):
-            groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
+            groups=sorted({inventory_group(p) for p in self.pages},key=natural_key)
             self.group_box.configure(values=groups)
             if self.group.get() not in groups:self.group.set(groups[0] if groups else "")
         old_scroll=self.tree.yview()[0] if self.tree.get_children() else 0.0
@@ -672,6 +691,11 @@ class App:
         self.selection_summary.set(
             f"Showing {len(self.visible_rows)} / {len(self.pages)}  |  "
             f"Selected {len(self.selected)}  |  Saved {len(self.done)}")
+        coverage=self.coverage_text()
+        if coverage:
+            self.coverage_label.configure(text=coverage)
+            if not self.coverage_label.winfo_manager():self.coverage_label.pack(fill="x",before=self.inventory_grid,pady=(0,4))
+        else:self.coverage_label.pack_forget()
         for col,label,width in self.columns:
             suffix=(" ↓" if self.sort_descending else " ↑") if col==self.sort_field else ""
             self.tree.heading(col,text=label+suffix)
@@ -734,7 +758,7 @@ class App:
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key;self.lecture_aliases=set()
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key;self.lecture_aliases=set();self.advertised_lesson_ids=set()
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
             self.events.put(("discovered",pages,issues))
@@ -830,7 +854,9 @@ class App:
                 elif kind=="metadata_picked":self.apply_picked_field(e[1])
                 elif kind=="diagnostic":
                     self.diagnostics.append(e[1])
-                    if e[1].get("event")=="curriculum_scope":self.lecture_aliases.update(e[1].get("aliases",[]))
+                    if e[1].get("event")=="curriculum_scope":
+                        self.lecture_aliases.update(e[1].get("aliases",[]))
+                        self.advertised_lesson_ids.update(str(v) for v in e[1].get("lesson_ids",[]) if str(v).isdigit())
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()
         except queue.Empty:pass

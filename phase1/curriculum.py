@@ -5,6 +5,7 @@ landing/lesson scope is expanded only to actually linked lesson paths in the
 course outline, never to an entire slug or another course.
 """
 from collections import defaultdict
+import re
 from urllib.parse import urljoin,urlsplit,urlunsplit
 from lxml import html
 from .scope import numeric_course_id,inside,lesson_alias_key
@@ -12,17 +13,19 @@ from .scope import numeric_course_id,inside,lesson_alias_key
 def _class(name):
     return 'contains(concat(" ",normalize-space(@class)," ")," '+name+' ")'
 
+def _outline_links(doc):
+    return doc.xpath('//*['+_class("slim-section")+' or '+_class("course-section")+']'
+                     '//*['+_class("lectures")+' or '+_class("section-list")+']//a[@href]/@href')
+
 def observed_course_aliases(content,source,scope,known=()):
     course=numeric_course_id(scope)
     if not course or not inside(source,scope,known):return set()
     doc=html.fromstring(content)
     # Course landing and authenticated lesson sidebar use different outline
     # containers. Restrict adaptation to these recognizable curriculum sections.
-    xpath=('//*['+_class("slim-section")+' or '+_class("course-section")+']'
-           '//*['+_class("lectures")+' or '+_class("section-list")+']//a[@href]/@href')
     candidates=defaultdict(set)
     origin=urlsplit(scope)
-    for raw in doc.xpath(xpath):
+    for raw in _outline_links(doc):
         url=urljoin(source,raw)
         s=urlsplit(url)
         if (s.scheme,s.netloc)!=(origin.scheme,origin.netloc):continue
@@ -46,6 +49,46 @@ def observed_course_aliases(content,source,scope,known=()):
         if len(group)>=2:return group
     return set()
 
+def _course_lesson_id(url,scope,authorized_keys):
+    course=numeric_course_id(scope)
+    target=urlsplit(url);origin=urlsplit(scope)
+    if not course or (target.scheme,target.netloc)!=(origin.scheme,origin.netloc):return None
+    route=re.fullmatch(r"/courses/([a-zA-Z0-9][a-zA-Z0-9_-]*)/lectures/(\d+)/?",target.path)
+    if not route:return None
+    if route[1]==course or (not route[1].isdigit() and lesson_alias_key(url) in authorized_keys):return route[2]
+    return None
+
+def observed_course_lesson_ids(content,source,scope,known=()):
+    """Count only actual linked outline lessons belonging to an established scope.
+
+    Numeric routes need no slug alias; unrelated recommendations and ambiguous
+    slug families are not syllabus evidence. The outline may itself be partial.
+    """
+    if not numeric_course_id(scope) or not inside(source,scope,known):return set()
+    keys={lesson_alias_key(u) for u in known}
+    return {i for raw in _outline_links(html.fromstring(content))
+            if (i:=_course_lesson_id(urljoin(source,raw),scope,keys))}
+
+def course_coverage(scope,pages,advertised_ids,aliases=(),saved_indexes=()):
+    """Coverage of the *observed* outline, never a claim of full site coverage."""
+    if not scope or not numeric_course_id(scope):return None
+    expected={str(value) for value in advertised_ids if str(value).isdigit()}
+    aliases={lesson_alias_key(u) for u in aliases}
+    saved_indexes=set(saved_indexes)
+    discovered=set();saved=set()
+    for index,p in enumerate(pages):
+        if p.kind!="html":continue
+        lesson=_course_lesson_id(p.url,scope,aliases)
+        if lesson:
+            discovered.add(lesson)
+            if index in saved_indexes:saved.add(lesson)
+    return {"advertised_count":len(expected) if expected else None,
+            "discovered_advertised_count":len(discovered&expected) if expected else None,
+            "saved_advertised_count":len(saved&expected) if expected else None,
+            "discovered_lesson_count":len(discovered),"saved_lesson_count":len(saved),
+            "unvisited_lesson_ids":sorted(expected-discovered,key=int),
+            "observed_outline_only":True}
+
 def current_lesson_metadata(doc,canonical):
     """Resolve the exact current lesson against its own course-outline group.
 
@@ -54,7 +97,6 @@ def current_lesson_metadata(doc,canonical):
     Never use the first sidebar section just because it appears first.
     Return (course, section, heading) when there is unambiguous evidence.
     """
-    import re
     u=urlsplit(canonical)
     match=re.fullmatch(r"/courses/(\d+)/lectures/(\d+)/?",u.path)
     if not match:return None

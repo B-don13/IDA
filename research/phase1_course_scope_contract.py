@@ -90,3 +90,22 @@ assert wrong.section not in ("Getting Started","Machine Learning (30m)") and not
 ambiguous=outline.replace('</div></div>\n<h2 class="section-title">Lesson Two</h2>','</div><div class="course-section"><div class="section-title">Unrelated</div><ul class="section-list"><li><a href="/courses/417695/lectures/15">Lesson Two</a></li></ul></div></div>\n<h2 class="section-title">Lesson Two</h2>')
 assert extract(ambiguous,lesson).section not in ("Getting Started","Machine Learning (30m)","Unrelated")
 print("PASS: exact curriculum lesson section, course/heading, caption propagation, wrong-course/ambiguity rejection")
+
+from phase1.curriculum import observed_course_lesson_ids,course_coverage
+mixed=markup.replace('</div></div>', '<a href="/courses/417695/lectures/10">Numeric alias</a><a href="/courses/417695/lectures/15">Numeric only</a><a href="/courses/999/lectures/15">Foreign</a></div></div>')
+advertised=observed_course_lesson_ids(mixed,landing,scope,aliases)
+assert advertised=={"10","11","15"},advertised
+assert observed_course_lesson_ids(mixed,landing,scope)=={"10","15"}
+assert not observed_course_lesson_ids(mixed,host+"/courses/enrolled/999",scope,aliases)
+lesson_pages=[Page(host+"/courses/417695/lectures/10","Lesson A","Lesson A","","",False),
+              Page(host+"/courses/curriculum-slug/lectures/10","Alias A","Alias A","","",False),
+              Page(host+"/courses/417695/lectures/11","Lesson B","Lesson B","","",False,kind="media"),
+              Page(host+"/courses/999/lectures/15","Other","Other","","",False),
+              Page(host+"/courses/417695/lectures/42","Extra","Extra","","",False)]
+coverage=course_coverage(scope,lesson_pages,advertised,aliases,{1,2,3,4})
+assert coverage=={"advertised_count":3,"discovered_advertised_count":1,"saved_advertised_count":1,
+                  "discovered_lesson_count":2,"saved_lesson_count":2,"unvisited_lesson_ids":["11","15"],
+                  "observed_outline_only":True},coverage
+assert course_coverage(scope,lesson_pages,[],aliases)["advertised_count"] is None
+assert course_coverage(host+"/",lesson_pages,advertised,aliases) is None
+print("PASS: observed outline coverage, numeric/slug deduplication, media and foreign lesson rejection, unknown denominator")
