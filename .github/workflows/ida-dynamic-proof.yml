@@ -1,0 +1,26 @@
+name: IDA dynamic discovery and replay proof
+on:
+  push:
+    branches: [research/native-separate-media]
+    paths: ['phase1/dynamic_navigation.py','phase1/scrapy_discovery.py','phase1/identity.py','phase1/metadata.py','phase1/readiness.py','phase1/controller.py','research/ida_dynamic*','.github/workflows/ida-dynamic-proof.yml']
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r phase1/requirements.txt
+      - run: python -m playwright install chromium
+      - run: python -m research.ida_dynamic_navigation_contract
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: IDA-Dynamic-Discovery-Proof
+          path: ida-dynamic-proof/

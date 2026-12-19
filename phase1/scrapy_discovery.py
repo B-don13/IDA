@@ -15,10 +15,17 @@ from scrapy.exceptions import IgnoreRequest, CloseSpider
 from .link_policy import is_resource_link, excluded_action
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
-from .identity import logical_url
+from .identity import logical_url, hash_route
+from .dynamic_navigation import expand_async
+from scrapy.utils.request import fingerprint
 from .scope import inside, scope_pattern, course_alias_pattern
 from .curriculum import observed_course_aliases,observed_course_lesson_ids
 from scrapy.downloadermiddlewares.retry import get_retry_request
+
+class RouteFingerprinter:
+    """Use Scrapy's native fingerprint, retaining only explicit SPA fragments."""
+    def fingerprint(self,request):
+        return fingerprint(request,keep_fragments=hash_route(request.url))
 
 class ExistingBrowserMiddleware:
     @classmethod
@@ -32,6 +39,7 @@ class ExistingBrowserMiddleware:
         self.loop=None; self.thread=None; self.pw=None; self.browser=None; self.page=None
     def process_request(self,request,spider):
         if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
+        self.stop_requested=spider.stop_requested
         self.include_images=spider.include_images
         self.lecture_aliases=set(spider.lecture_aliases)
         return deferToThread(self.render,request)
@@ -81,6 +89,9 @@ class ExistingBrowserMiddleware:
             except Exception:pass
         page.on("response",on_response)
         try:
+            # A reused tab navigating only by hash can return no response.
+            # Reopen an explicit SPA route from its own URL, as capture does.
+            if hash_route(request.url):await page.goto("about:blank")
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
             if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
@@ -89,6 +100,11 @@ class ExistingBrowserMiddleware:
             if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
             accepted_source=logical_url(page.url)
+            content,actions,notes=await expand_async(page,content,stopped=self.stop_requested.is_set)
+            if logical_url(page.url)!=accepted_source:raise IgnoreRequest("Disclosure changed page address; not a reproducible additive navigation")
+            request.meta["ida_navigation_actions"]=actions
+            for note in notes:
+                print("IDA_DYNAMIC "+json.dumps({"url":accepted_source,**note}),flush=True)
             matching_assets={v["url"]:v for v in observed
                              if v["observed_top_url"]==accepted_source}
             for asset in matching_assets.values():
@@ -130,7 +146,12 @@ class WebsiteSpider(CrawlSpider):
         self.rules=(Rule(LinkExtractor(allow=tuple(allowed),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
         super().__init__(*args,**kwargs)
     def normalize_links(self,links):
-        for link in links:link.url=logical_url(link.url)
+        for link in links:
+            from urllib.parse import urlsplit,urlunsplit
+            u=urlsplit(link.url)
+            if u.fragment and not hash_route(link.url):
+                link.url=urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
+            else:link.url=logical_url(link.url)
         # Follow HTML pages only. Do not navigate download-labelled endpoints
         # that may redirect to attachments inside the owner's Chrome session.
         return [link for link in links if link.url not in self.known
@@ -149,7 +170,7 @@ class WebsiteSpider(CrawlSpider):
         if new or new_ids:
             self.advertised_lesson_ids.update(new_ids)
             print("IDA_CURRICULUM "+json.dumps({"url":response.url,"aliases":sorted(new),"lesson_ids":sorted(new_ids,key=int)}),flush=True)
-        yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text}
+        yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text,"navigation_actions":response.meta.get("ida_navigation_actions",[])}
     def page_error(self,failure):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
 
@@ -158,6 +179,7 @@ def main():
     # Each invocation uses a fresh Scrapy process and native queue.
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
+              "REQUEST_FINGERPRINTER_CLASS":"phase1.scrapy_discovery.RouteFingerprinter",
               "CONCURRENT_REQUESTS":1,"CONCURRENT_REQUESTS_PER_DOMAIN":1,
               "LOG_ENABLED":True,"LOG_LEVEL":"INFO","ROBOTSTXT_OBEY":False,"COOKIES_ENABLED":False,
               "DEPTH_LIMIT":args.max_depth,"CLOSESPIDER_PAGECOUNT":args.max_pages,

@@ -1,6 +1,6 @@
 """Thin orchestration: existing Scrapy, Chrome CDP and SingleFile extension."""
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path,PurePosixPath
 import os, re, time, tempfile, uuid, subprocess, sys, json, queue, threading
 from urllib.parse import urlsplit
@@ -8,7 +8,8 @@ from lxml import html
 from .metadata import extract, plan_paths, normalize_space
 from .associations import associate_courses
 from .readiness import wait_sync, lesson_route, textbook_route
-from .identity import logical_url
+from .identity import logical_url, hash_route
+from .dynamic_navigation import replay_sync
 from .receipt import Receipt
 from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
@@ -92,7 +93,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                 try:
                     if prefix=="IDA_PAGE":
                         r=json.loads(data)
-                        p=extract(r["html"],r["url"],selectors)
+                        p=replace(extract(r["html"],r["url"],selectors),navigation_actions=r.get("navigation_actions",[]))
                         d=html.fromstring(r["html"])
                         if not inside(p.url,scope,lecture_aliases) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                             raise ValueError("Unavailable or unsuitable rendered page")
@@ -122,6 +123,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         lecture_aliases.update(curriculum.get("aliases",[]))
                         diagnostic({"event":"curriculum_scope",**curriculum})
                     elif prefix=="IDA_RESOURCE":observed.append(json.loads(data))
+                    elif prefix=="IDA_DYNAMIC":
+                        event=json.loads(data);diagnostic({"event":"dynamic_navigation",**event})
+                        if event.get("status") not in ("expanded","unaddressed_tabs"):
+                            issues.append(json.dumps({"status":"deferred","url":event.get("url"),"reason":"Dynamic discovery: "+event["status"],"label":event.get("label","")}))
                     elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
                     elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
                         event=json.loads(data)
@@ -338,8 +343,12 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         marker="about:blank#ida-"+uuid.uuid4().hex
                         page.goto(marker)
                         tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
+                    if hash_route(p.url):page.goto("about:blank")
                     page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
                     snapshot=wait_sync(page,p.url)
+                    if p.navigation_actions:
+                        snapshot=replay_sync(page,p.navigation_actions,stopped=stopped)
+                        diagnostic({"event":"dynamic_navigation_replayed","url":p.url,"actions":p.navigation_actions})
                     if stopped():raise RuntimeError("Stopped before capture")
                     if not inside(page.url,default_scope(p.url)):raise RuntimeError("Redirected outside course/site")
                     current=extract(snapshot,page.url)

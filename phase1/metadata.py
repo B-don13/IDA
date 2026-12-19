@@ -9,7 +9,7 @@ import re
 import unicodedata
 from urllib.parse import urljoin, urlsplit
 from lxml import html
-from .identity import logical_url
+from .identity import logical_url, hash_route
 
 BUILTIN_FIELDS=("Title","Heading","Section","Site","Course","H1","H2","H3","PublishedDate","ModifiedDate",
                 "AcquisitionDate","LinkText","ResourceType","SourcePage","ParentTitle","ParentHeading","FileType","Extension","Sequence")
@@ -39,6 +39,7 @@ class Page:
     parent_title: str = ""
     parent_heading: str = ""
     custom_status: dict = field(default_factory=dict)
+    navigation_actions: list = field(default_factory=list)
 
 def normalize_space(value):
     """Preserve semantic text while ignoring insignificant browser whitespace.
@@ -91,6 +92,9 @@ def extract(content, url, selectors=None):
     wgu = bool(heading and len(part)>=4 and re.fullmatch(r"WGU-CGP-OEX",part[-1],re.I) and part[1] and part[2])
     canon = doc.xpath('string(//link[@rel="canonical"]/@href)').strip()
     canonical = logical_url(urljoin(url, canon) if canon else url)
+    # SPA route shells commonly advertise the same canonical document for
+    # distinct client-router states. Preserve the actually observed route.
+    if hash_route(url):canonical=logical_url(url)
     h1=normalize_space(doc.xpath("string(//h1)"))
     h2=normalize_space(doc.xpath("string(//h2)"))
     h3=normalize_space(doc.xpath("string(//h3)"))

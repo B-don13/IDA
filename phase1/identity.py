@@ -33,3 +33,8 @@ def matching_lesson(requested, observed):
         return (a.scheme,a.netloc)==(b.scheme,b.netloc) and lesson_route(observed) and b.path.startswith(a.path.rstrip("/").rsplit("/",1)[0]+"/")
     return True
 
+
+
+def hash_route(url):
+    """Recognize explicit client-router paths, not ordinary document anchors."""
+    return urlsplit(url).fragment.startswith(("/", "!/"))

@@ -1,6 +1,6 @@
 """Playwright-native readiness and consistent rendered snapshots, not a crawler."""
 from re import compile, S
-from .identity import textbook_route, lesson_route, sequence_alias, matching_lesson
+from .identity import textbook_route, lesson_route, sequence_alias, matching_lesson, hash_route
 from .metadata import extract
 
 FRAME_TEXT = compile(r"\S.{19}", S)
@@ -58,6 +58,17 @@ GENERIC_READY = r"""() => {
     return Boolean(document.body&&(heading||(title&&!/^(Course\s*\|?|Loading[.…]*)$/i.test(title)))&&!document.querySelector('input[type=password]')&&!document.querySelector('[aria-busy="true"]'));
 }"""
 
+SPA_READY = r"""() => {
+ const heading=document.querySelector('h1')?.textContent?.trim()||'';
+ if(!document.body||(!heading&&!document.title.trim())||document.querySelector('[aria-busy="true"],input[type=password]')){
+   window.__idaRouteStable=null;return false;
+ }
+ const key=JSON.stringify([location.href,document.title,heading,Array.from(document.querySelectorAll('a[href]'),a=>a.href)]);
+ const now=performance.now(),old=window.__idaRouteStable;
+ if(!old||old.key!==key){window.__idaRouteStable={key,time:now};return false;}
+ return now-old.time>=900;
+}"""
+
 def needs_lesson(page,expected_url):
     return lesson_route(expected_url) or sequence_alias(expected_url) or lesson_route(page.url)
 
@@ -70,7 +81,7 @@ def validate_snapshot(content, observed_url, expected_url):
 
 def wait_sync(page, expected_url, timeout=25000):
     lesson=needs_lesson(page,expected_url)
-    page.wait_for_function(LESSON_READY if lesson else GENERIC_READY,timeout=timeout)
+    page.wait_for_function(LESSON_READY if lesson else SPA_READY if hash_route(expected_url) else GENERIC_READY,timeout=timeout)
     if lesson:
         page.frame_locator("#unit-iframe").locator("body").filter(has_text=FRAME_TEXT).wait_for(state="attached",timeout=timeout)
         page.wait_for_function(LESSON_READY,timeout=timeout)
@@ -80,10 +91,11 @@ def wait_sync(page, expected_url, timeout=25000):
 
 async def wait_async(page, expected_url, timeout=25000):
     lesson=needs_lesson(page,expected_url)
-    await page.wait_for_function(LESSON_READY if lesson else GENERIC_READY,timeout=timeout)
+    await page.wait_for_function(LESSON_READY if lesson else SPA_READY if hash_route(expected_url) else GENERIC_READY,timeout=timeout)
     if lesson:
         await page.frame_locator("#unit-iframe").locator("body").filter(has_text=FRAME_TEXT).wait_for(state="attached",timeout=timeout)
         await page.wait_for_function(LESSON_READY,timeout=timeout)
     content=await page.content()
     if lesson:validate_snapshot(content,page.url,expected_url)
     return content
+
