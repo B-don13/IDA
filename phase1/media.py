@@ -50,7 +50,11 @@ def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,ht
             elif data.get("status")=="finished":progress("yt-dlp stream downloaded; verifying media")
         settings={"quiet":True,"no_warnings":True,"noplaylist":True,
                   "outtmpl":str(folder/"output.%(ext)s"),
-                  "ffmpeg_location":str(ffmpeg.parent),
+                  # imageio-ffmpeg ships a versioned, platform-specific file
+                  # name rather than a directory containing bare ffmpeg.exe.
+                  # yt-dlp accepts the actual executable path; its directory
+                  # lookup cannot reliably find the bundled binary for merging.
+                  "ffmpeg_location":str(ffmpeg),
                   "merge_output_format":"mp4",
                   "progress_hooks":[hook]}
         if http_headers:settings["http_headers"]=http_headers
@@ -77,3 +81,4 @@ def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,ht
         else:os.link(result,dest)
         return {"bytes":dest.stat().st_size,"assembled":True,
                 "audio":"Audio:" in r.stderr,"video":"Video:" in r.stderr}
+
