@@ -14,7 +14,7 @@ permissions:
   contents: read
 concurrency:
   group: ida-inventory-usability-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   windows-integrated:
     runs-on: windows-latest
