@@ -59,6 +59,7 @@ def extract_candidates(content,source,include_images=False):
             result.setdefault(url,Page(url,name,name,source.section,source.course,
                                        source.wgu,kind=kind,source_page=source.url,
                                        link_text=title_hint or name,custom=dict(source.custom),
-                                       site=source.site,extension_hint=hint))
+                                       site=source.site,extension_hint=hint,parent_title=source.title,
+                                       parent_heading=source.heading,custom_status=dict(source.custom_status)))
     return list(result.values())
 

@@ -7,7 +7,7 @@ from pathlib import Path,PurePosixPath
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
 from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
-from .metadata import Page, plan_paths, render_template
+from .metadata import Page, plan_paths, render_template, BUILTIN_FIELDS
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
@@ -35,7 +35,7 @@ class App:
         self.sort_field=""
         self.sort_descending=False
         self.visible_rows=[]
-        self.custom_selectors={};self.preset_name=tk.StringVar()
+        self.custom_selectors={};self.type_templates={};self.preset_name=tk.StringVar()
         self.status=tk.StringVar(value="Enter a website address. For signed-in sites, open the site in Chrome first.")
         style=ttk.Style(root)
         try:style.theme_use("clam")
@@ -182,7 +182,7 @@ class App:
         try:
             save_preset(name,{"name_mode":self.name_mode.get(),"section_folders":self.section_folders.get(),
                 "file_template":self.name_template.get(),"folder_template":self.folder_template.get(),
-                "custom_selectors":self.custom_selectors,"max_pages":self.max_pages.get(),
+                "custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"max_pages":self.max_pages.get(),
                 "max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),
                 "include_images":self.include_images.get()})
             self.preset_name.set(name);self.reload_presets();self.status.set("Saved website preset: "+name)
@@ -193,6 +193,7 @@ class App:
         try:cfg=read_presets().get(name)
         except (OSError,ValueError) as exc:messagebox.showerror("Preset",str(exc));return
         if not cfg:messagebox.showinfo("Preset","Choose an existing preset.");return
+        self.type_templates=dict(cfg.get("type_templates",{}))
         self.name_mode.set(cfg.get("name_mode","Heading"))
         self.section_folders.set(cfg.get("section_folders",True))
         self.name_template.set(cfg.get("file_template",""))
@@ -213,11 +214,17 @@ class App:
         name=simpledialog.askstring("Metadata rules",summary+"\n\nField name (CamelCase, e.g. ModuleName):",parent=self.root)
         if not name:return
         if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",name):messagebox.showerror("Metadata","Use a CamelCase field name, letters/numbers only.");return
-        if name in ("Title","Heading","Section","Site","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
+        if name in BUILTIN_FIELDS:
             messagebox.showerror("Metadata","This name is reserved for a built-in field.");return
-        selector=simpledialog.askstring("Metadata CSS selector","CSS selector for "+name+" (leave blank to remove field):",initialvalue=self.custom_selectors.get(name,""),parent=self.root)
+        prior=self.custom_selectors.get(name,"")
+        selector=simpledialog.askstring("Metadata CSS selector","CSS selector for "+name+" (leave blank to remove field):",initialvalue=prior.get("selector","") if isinstance(prior,dict) else prior,parent=self.root)
         if selector is None:return
-        if selector.strip():self.custom_selectors[name]=selector.strip()
+        if selector.strip():
+            attribute=simpledialog.askstring("Metadata value","Attribute name (e.g. datetime, data-id, href), or leave blank for visible element text:",initialvalue=prior.get("attribute","") if isinstance(prior,dict) else "",parent=self.root)
+            if attribute is None:return
+            attribute=attribute.strip()
+            if attribute and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.:-]*",attribute):messagebox.showerror("Metadata","Invalid HTML attribute name.");return
+            self.custom_selectors[name]={"selector":selector.strip(),"attribute":attribute}
         else:self.custom_selectors.pop(name,None)
         self.invalidate_metadata();self.status.set("Metadata rules updated; rediscover before acquisition.")
     def pick_field(self):
@@ -236,9 +243,15 @@ class App:
         name=simpledialog.askstring("Name metadata field",f"Selected text: {choice.get('sample','')}\nCSS: {choice.get('selector','')}\n\nName this field (e.g. Topic):",parent=self.root)
         if not name:return
         if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",name):messagebox.showerror("Metadata","Use a CamelCase field name.");return
-        if name in ("Title","Heading","Section","Course","H1","H2","H3","PublishedDate","ModifiedDate","AcquisitionDate","LinkText","ResourceType","SourcePage"):
+        if name in BUILTIN_FIELDS:
             messagebox.showerror("Metadata","Reserved field name.");return
-        self.custom_selectors[name]=choice["selector"]
+        attrs=choice.get("attributes",{})
+        examples="\n".join(f"{k}: {v}" for k,v in attrs.items())
+        attribute=simpledialog.askstring("Choose metadata value","Leave blank for the selected element's text, or enter an attribute name from this element:\n"+(examples or "(No attributes)")[:900],parent=self.root)
+        if attribute is None:return
+        attribute=attribute.strip()
+        if attribute and attribute not in attrs:messagebox.showerror("Metadata","Choose an attribute on the selected element.");return
+        self.custom_selectors[name]={"selector":choice["selector"],"attribute":attribute}
         self.invalidate_metadata()
         self.status.set(f"Created {{{name}}}; insert it in a filename/folder template and rediscover.")
     def show_scope_help(self):
@@ -257,6 +270,44 @@ class App:
             "discovery scope requires discovery; changing type, search, group, "
             "selection, filename or folder templates works on the existing inventory.",
             parent=self.root)
+
+    def edit_type_templates(self,parent,on_change):
+        if self.active or self.done:return
+        dialog=tk.Toplevel(parent);dialog.title("File and folder rules by type");dialog.transient(parent)
+        frame=ttk.Frame(dialog,padding=16);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Optional type-specific naming",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
+        ttk.Label(frame,wraplength=560,text="A blank override inherits the main template. For example, name Documents using {ParentHeading} - {Title}, while Web pages use {Heading}.").pack(anchor="w",pady=(0,10))
+        kind=tk.StringVar(value="Document");name=tk.StringVar();folder=tk.StringVar()
+        ttk.Label(frame,text="Resource type").pack(anchor="w")
+        box=ttk.Combobox(frame,name="type_rule_kind",textvariable=kind,values=FILTER_TYPES[1:],state="readonly");box.pack(fill="x",pady=(3,8))
+        ttk.Label(frame,text="File name override").pack(anchor="w")
+        name_entry=ttk.Entry(frame,name="type_rule_name",textvariable=name,width=70);name_entry.pack(fill="x",pady=(3,8))
+        ttk.Label(frame,text="Folder override").pack(anchor="w")
+        folder_entry=ttk.Entry(frame,name="type_rule_folder",textvariable=folder,width=70);folder_entry.pack(fill="x",pady=(3,8))
+        field_bar=ttk.Frame(frame);field_bar.pack(fill="x",pady=(0,8))
+        field=ttk.Combobox(field_bar,values=(*BUILTIN_FIELDS,*self.custom_selectors),state="readonly",width=22);field.current(0);field.pack(side="left")
+        def insert(target):target.insert("insert","{"+field.get()+"}")
+        ttk.Button(field_bar,text="Insert into name",command=lambda:insert(name_entry)).pack(side="left",padx=6)
+        ttk.Button(field_bar,text="Insert into folder",command=lambda:insert(folder_entry)).pack(side="left")
+        feedback=tk.StringVar();ttk.Label(frame,textvariable=feedback,wraplength=560).pack(anchor="w",pady=(2,8))
+        def read_rule(*_):
+            rule=self.type_templates.get(kind.get(),{})
+            name.set(rule.get("filename",""));folder.set(rule.get("folder",""))
+            feedback.set("Existing override" if rule else "Uses main naming templates")
+        def apply(clear=False):
+            rule={k:v.strip() for k,v in (("filename",name.get()),("folder",folder.get())) if v.strip()}
+            if clear or not rule:self.type_templates.pop(kind.get(),None)
+            else:self.type_templates[kind.get()]=rule
+            self.naming_changed();on_change();read_rule();feedback.set("Rule updated; the naming preview uses the selected resource's effective templates.")
+        def close():
+            dialog.destroy()
+            if parent.winfo_exists():parent.grab_set()
+        box.bind("<<ComboboxSelected>>",read_rule);read_rule()
+        buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(3,0))
+        ttk.Button(buttons,name="save_type_rule",text="Save rule",command=apply).pack(side="left")
+        ttk.Button(buttons,text="Remove override",command=lambda:apply(True)).pack(side="left",padx=8)
+        ttk.Button(buttons,name="close_type_rules",text="Close",command=close).pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW",close);dialog.grab_set();dialog.focus_set()
 
     def show_template_help(self):
         dialog=tk.Toplevel(self.root)
@@ -319,7 +370,9 @@ class App:
             "ResourceType":"HTML, original file or media","H1":"First H1 heading","H2":"First H2 heading",
             "H3":"First H3 heading","LinkText":"Label of a discovered link","PublishedDate":"Published date, when present",
             "ModifiedDate":"Modified date, when present","AcquisitionDate":"Today's acquisition date",
-            "SourcePage":"Parent page of a resource"}
+            "SourcePage":"Parent page of a resource","ParentTitle":"Parent page's browser title",
+            "ParentHeading":"Parent page's main heading","FileType":"Displayed resource type",
+            "Extension":"File extension, added automatically","Sequence":"Inventory order, e.g. 001"}
         field_frame=ttk.Frame(frame);field_frame.pack(fill="both",expand=True)
         fields=ttk.Treeview(field_frame,columns=("field","meaning","value"),show="headings",height=6)
         for col,label,col_width in (("field","Available field",135),("meaning","Meaning",235),
@@ -336,22 +389,25 @@ class App:
             p=self.pages[i] if sample_rows else example_page
             keys=(*descriptions,*p.custom)
             for key in keys:
-                value=render_template(p,"{"+key+"}")
+                value=render_template(p,"{"+key+"}",sequence=i+1)
                 fields.insert("","end",iid=key,values=("{"+key+"}",descriptions.get(key,"Custom metadata"),
-                    value or ("(not found on this resource)" if sample_rows else "(not in this example)")))
+                    value or (p.custom_status.get(key,"(not found on this resource)") if sample_rows else "(not in this example)")))
             try:
                 planned=plan_paths(self.pages if sample_rows else [example_page],
                     section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",
-                    filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+                    filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
                 preview.set(str(self.locked_paths.get(p.url,planned[i]) if sample_rows and self.locked_paths else planned[i]))
             except ValueError as error:preview.set(str(error))
+            override=self.type_templates.get(resource_type(p),{})
+            preview_label.configure(text=("Actual output preview:" if sample_rows else "Illustrative output preview:")+(f" ({resource_type(p)} rule)" if override else ""))
             preview_entry.xview_moveto(0)
         sample.bind("<<ComboboxSelected>>",update_preview)
         def insert_field(target):
             chosen=fields.selection()
             if chosen:target.insert("insert","{"+chosen[0]+"}")
         insert_buttons=[ttk.Button(insert_bar,text="Insert into file name",command=lambda:insert_field(name)),
-                        ttk.Button(insert_bar,text="Insert into folder",command=lambda:insert_field(folder))]
+                        ttk.Button(insert_bar,text="Insert into folder",command=lambda:insert_field(folder)),
+                        ttk.Button(insert_bar,name="type_rules",text="Type-specific rules…",command=lambda:self.edit_type_templates(dialog,update_preview))]
         for button in insert_buttons:button.pack(side="left",padx=(0,6))
         pending_update=None
         def refresh_preview():
@@ -454,7 +510,7 @@ class App:
     def report_data(self):
         keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
         discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
-        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -469,7 +525,7 @@ class App:
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
               "scope_resolved":self.inventory_key[1],"lecture_aliases":sorted(self.lecture_aliases),"advertised_lesson_ids":sorted(self.advertised_lesson_ids,key=int),"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
-              "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,
+              "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,
               "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
@@ -492,6 +548,7 @@ class App:
             scope_value=prior_scope
         self.scope.set(scope_value)
         self.destination.set(str(Path(path).parent))
+        self.type_templates=dict(data.get("type_templates",{}))
         self.name_mode.set(data.get("name_mode","Heading"))
         self.section_folders.set(data.get("section_folders",True))
         self.name_template.set(data.get("file_template",""))
@@ -660,7 +717,7 @@ class App:
     def refresh(self):
         naming_error=None
         try:
-            planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+            planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
         except ValueError as exc:
             naming_error=str(exc)
             self.status.set(naming_error+"; rediscover after configuring the metadata field.")
@@ -768,7 +825,7 @@ class App:
         merged={p.url:p for p in self.pages}
         merged.update({p.url:p for p in new_pages if p.url not in merged})
         self.pages=sort_pages(merged.values())
-        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
         used={str(x[1]).casefold() for x in old.values()};new_fixed={url:v[1] for url,v in old.items()}
         for p,candidate in zip(self.pages,paths):
             if p.url in new_fixed:continue
@@ -800,7 +857,7 @@ class App:
         ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
         if not ids:return
         try:
-            plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+            plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
         except ValueError as exc:self.status.set(str(exc));return
         folder=self.destination.get().strip()
         if not folder:self.status.set("Choose a destination folder.");return

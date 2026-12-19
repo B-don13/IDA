@@ -29,7 +29,8 @@ def associate_courses(rows):
         if parent is None:continue
         course=p.course or parent.course
         section=p.section or parent.section
-        if course!=p.course or section!=p.section:
-            updated[p.url]=replace(p,course=course,section=section)
+        if course!=p.course or section!=p.section or not p.parent_title or not p.parent_heading:
+            updated[p.url]=replace(p,course=course,section=section,parent_title=p.parent_title or parent.title,
+                                   parent_heading=p.parent_heading or parent.heading)
     return [updated.get(p.url,p) for p in rows]
 

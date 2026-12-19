@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             transient_fault=False;canonical=path(6)
         group=('Course Introduction' if i==7 else 'Course Practice Test' if i==8 else f'Section {sec}: Synthetic Section {sec}')
         title=f'Intro | {group} | Fictional Course | WGU-CGP-OEX'
-        unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span></div>'
+        unit=f'<div class="unit"><h3>{heading}</h3><span class="section">Section {sec}</span><time class="fixture-date" datetime="2026-01-{i:02d}">January {i}</time></div>'
         sibling=path(i+1 if i%2 else i-1)
         direct_file=f'<a href="{PDF_PATH}" download>Lesson 1 handout</a>' if i==1 else ""
         navigation=f'<ol id="outline-sidebar-outline"><li class="bg-info-100"><a href="{p}#unit-content">Current</a></li><li><a href="{sibling}">Sibling</a></li></ol><div class="unit-navigation">{prev}{nxt}</div>{direct_file}<a href="/unrelated">Unrelated</a>'
@@ -455,6 +455,14 @@ try:
         assert picked and not picked.get("cancelled") and "Unit 3 - Actual heading" in picked["sample"]
         assert page.locator(picked["selector"]).first.inner_text()=="Unit 3 - Actual heading"
         record("visual_selector",{"functional":True,"selector":picked["selector"],"sample":picked["sample"]})
+        page.evaluate(PICK_SCRIPT)
+        page.locator("time.fixture-date").click(force=True)
+        picked_date=page.evaluate("window.__idaPicked")
+        assert picked_date["attributes"]["datetime"]=="2026-01-03"
+        from phase1.metadata import extract
+        dated=extract(page.content(),page.url,{"LessonDate":{"selector":picked_date["selector"],"attribute":"datetime"}})
+        assert dated.custom["LessonDate"]=="2026-01-03" and dated.custom_status["LessonDate"]=="Matched"
+        record("visual_date_attribute",{"value":dated.custom["LessonDate"],"status":dated.custom_status["LessonDate"]})
         page.close();b.close()
         assert proc.poll() is None
         root.update_idletasks()
@@ -509,6 +517,21 @@ try:
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         assert not app.selected and app.acquire_btn.instate(["disabled"])
+        before_rules={p.url:str(path) for p,path in zip(app.pages,app.paths)}
+        app.show_template_help();root.update()
+        naming_window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        next(w for w in descendants(naming_window) if w.winfo_name()=="type_rules").invoke();root.update()
+        type_window=next(w for w in naming_window.winfo_children() if isinstance(w,tk.Toplevel))
+        folder_control=next(w for w in descendants(type_window) if w.winfo_name()=="type_rule_folder")
+        folder_control.insert(0,"Documents")
+        next(w for w in descendants(type_window) if w.winfo_name()=="save_type_rule").invoke();root.update()
+        assert app.type_templates=={"Document":{"folder":"Documents"}}
+        for row,planned in zip(app.pages,app.paths):
+            if resource_type(row)=="Document":assert planned.parts[0]=="Documents",planned
+            else:assert str(planned)==before_rules[row.url],planned
+        next(w for w in descendants(type_window) if w.winfo_name()=="close_type_rules").invoke()
+        naming_window.destroy();root.update()
+        record("type_specific_naming",{"cached_inventory":True,"document_folder":"Documents","other_paths_unchanged":True})
         app.select(True)
         assert len(app.selected)==10
         app.acquire_btn.invoke();pump(120)

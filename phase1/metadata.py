@@ -11,6 +11,9 @@ from urllib.parse import urljoin, urlsplit
 from lxml import html
 from .identity import logical_url
 
+BUILTIN_FIELDS=("Title","Heading","Section","Site","Course","H1","H2","H3","PublishedDate","ModifiedDate",
+                "AcquisitionDate","LinkText","ResourceType","SourcePage","ParentTitle","ParentHeading","FileType","Extension","Sequence")
+
 @dataclass(frozen=True)
 class Page:
     url: str
@@ -33,6 +36,9 @@ class Page:
     download_name: str = ""
     site: str = ""
     extension_hint: str = ""
+    parent_title: str = ""
+    parent_heading: str = ""
+    custom_status: dict = field(default_factory=dict)
 
 def normalize_space(value):
     """Preserve semantic text while ignoring insignificant browser whitespace.
@@ -92,14 +98,25 @@ def extract(content, url, selectors=None):
                doc.xpath('string(//meta[@name="date"]/@content)') or
                doc.xpath('string(//time[@datetime]/@datetime)')).strip()
     modified=doc.xpath('string(//meta[@property="article:modified_time"]/@content)').strip()
-    custom={}
-    for key,selector in (selectors or {}).items():
+    custom={};custom_status={}
+    for key,rule in (selectors or {}).items():
         if not re.fullmatch(r"[A-Z][A-Za-z0-9]*",key):raise ValueError("Invalid custom metadata name: "+key)
+        if key in BUILTIN_FIELDS:raise ValueError("Reserved custom metadata name: "+key)
+        selector=rule if isinstance(rule,str) else rule.get("selector","") if isinstance(rule,dict) else ""
+        attribute=rule.get("attribute","") if isinstance(rule,dict) else ""
+        if not isinstance(selector,str) or not selector.strip() or not isinstance(attribute,str) or (attribute and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.:-]*",attribute)):
+            raise ValueError("Invalid metadata selector or attribute for "+key)
         try:matches=doc.cssselect(selector)
         except Exception as exc:raise ValueError("Invalid selector for "+key+": "+str(exc)) from exc
-        custom[key]=" ".join(matches[0].text_content().split())[:600] if matches else ""
+        values={normalize_space(str(node.get(attribute,"")) if attribute else node.text_content()) for node in matches}
+        if not matches:custom[key]="";custom_status[key]="No matching element"
+        elif len(values)>1:custom[key]="";custom_status[key]="Ambiguous matches; refine selector"
+        elif not values or not next(iter(values)):custom[key]="";custom_status[key]="Attribute/text missing"
+        else:
+            custom[key]=next(iter(values))[:600]
+            custom_status[key]="Matched" if len(matches)==1 else "Multiple identical values"
     site=(doc.xpath('string(//meta[@property="og:site_name"]/@content)').strip() or urlsplit(url).hostname or "")
-    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified,custom=custom,site=site)
+    fields=dict(h1=h1,h2=h2,h3=h3,published=published,modified=modified,custom=custom,custom_status=custom_status,site=site)
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True,**fields)
     heading = h1 or heading or title
@@ -123,15 +140,18 @@ def last_numbered_section(pages):
     sections=[(int(m[1]),p.section) for p in pages if p.wgu and (m:=re.match(r"^Section\s+(\d+)\s*:",p.section,re.I))]
     return max(sections,default=(0,""))[1]
 
-def render_template(page,template):
+def render_template(page,template,sequence=None):
     """Simple independent {Field} substitutions. Unknown fields are rejected."""
     known={"Title":page.title,"Heading":page.heading,"Section":page.section,
            "Site":page.site,"Course":page.course,"H1":page.h1,"H2":page.h2,"H3":page.h3,
            "PublishedDate":page.published,"ModifiedDate":page.modified,
            "AcquisitionDate":date.today().isoformat(),
            "LinkText":page.link_text,"ResourceType":page.kind,
-           "SourcePage":page.source_page}
-    known.update(page.custom)
+           "SourcePage":page.source_page,"ParentTitle":page.parent_title,"ParentHeading":page.parent_heading,
+           "Extension":output_extension(page),"Sequence":f"{sequence:03d}" if sequence is not None else ""}
+    from .inventory_view import resource_type
+    known["FileType"]=resource_type(page)
+    known.update({key:value for key,value in page.custom.items() if key not in known})
     def field(m):
         key=m[1]
         if key not in known:raise ValueError("Unknown metadata field: "+key)
@@ -151,12 +171,12 @@ def output_extension(page):
         return MIME_SUFFIX.get(page.mime_type.lower()) or page.extension_hint or ".bin"
     return ".html"
 
-def relative_path(page, *, section_folders=True, use_heading=True, last_section="", filename_template="",folder_template=""):
+def relative_path(page, *, section_folders=True, use_heading=True, last_section="", filename_template="",folder_template="",sequence=None):
     section=page.section
     if page.wgu and section=="Exam Readiness" and last_section:
         section=last_section
     section_label=section
-    name=render_template(page,filename_template) if filename_template else (page.heading if use_heading else page.title)
+    name=render_template(page,filename_template,sequence) if filename_template else (page.heading if use_heading else page.title)
     name=name or page.title or page.heading or urlsplit(page.url).path.rsplit("/",1)[-1]
     if page.wgu and (m:=re.match(r"^(Section\s+\d+)\s*:\s*(.+)$",section,re.I)):
         section_label=m[1]+" - "+m[2]
@@ -167,7 +187,7 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
     if name.casefold().endswith(ext.casefold()):name=name[:-len(ext)]
     file=clean(name)+ext
     if folder_template:
-        folders=[clean(render_template(page,part)) for part in folder_template.split("/") if part.strip()]
+        folders=[clean(render_template(page,part,sequence)) for part in folder_template.split("/") if part.strip()]
         return PurePosixPath(*folders,file) if folders else PurePosixPath(file)
     if section_folders:
         folder=clean(section_label or "Uncategorized")
@@ -178,12 +198,18 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
         return PurePosixPath(folder,file)
     return PurePosixPath(file)
 
-def plan_paths(pages, *, section_folders=True, use_heading=True,filename_template="",folder_template=""):
+def plan_paths(pages, *, section_folders=True, use_heading=True,filename_template="",folder_template="",type_templates=None):
     last=last_numbered_section(pages)
     used=set()
     result=[]
-    for p in pages:
-        path=relative_path(p,section_folders=section_folders,use_heading=use_heading,last_section=last,filename_template=filename_template,folder_template=folder_template)
+    for i,p in enumerate(pages,1):
+        rule={}
+        if type_templates:
+            from .inventory_view import resource_type
+            rule=type_templates.get(resource_type(p),{})
+        path=relative_path(p,section_folders=section_folders,use_heading=use_heading,last_section=last,
+                           filename_template=rule.get("filename") or filename_template,
+                           folder_template=rule.get("folder") or folder_template,sequence=i)
         base=path
         n=2
         while path.as_posix().casefold() in used:

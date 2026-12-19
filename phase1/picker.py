@@ -44,7 +44,8 @@ PICK_SCRIPT=r"""() => {
     e.preventDefault();e.stopImmediatePropagation();
     const element=e.target;
     window.__idaPicked={selector:selectorFor(element),
-      sample:(element.innerText||element.textContent||'').trim().slice(0,240)};
+      sample:(element.innerText||element.textContent||'').trim().slice(0,240),
+      attributes:Object.fromEntries(element.getAttributeNames().filter(n=>n!=='class'&&n!=='style').slice(0,20).map(n=>[n,(element.getAttribute(n)||'').slice(0,120)]))};
     cleanup();
   };
   const keydown=e=>{
@@ -72,3 +73,4 @@ def choose_element(url,endpoint,timeout=120000):
         finally:
             page.close()
             browser.close()
+

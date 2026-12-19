@@ -37,6 +37,12 @@ jobs:
         run: python -m research.phase1_locator_refresh_contract
       - name: Native segmented caption production contract
         run: python -m research.ida_caption_native_proof
+      - name: Custom metadata, parent context and type-specific naming
+        run: python -m research.ida_metadata_contract
+      - name: Native authorized separate video and audio assembly
+        run: |
+          $env:IDA_MEDIA_PROOF_OUTPUT=Join-Path $env:RUNNER_TEMP "phase1-ui-evidence/separate-media"
+          python -m research.ida_separate_media_proof
       - run: pyinstaller --noconfirm --clean ida.spec
       - name: Exercise bundled Scrapy worker in complete Windows integration
         run: |
