@@ -17,6 +17,8 @@ block_course_test=False
 route_download_requests=0
 foreign_course_requests=0
 extensionless_requests=0
+signed_generation="old"
+signed_requests=0
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -54,6 +56,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(302,"",headers=(("Location","/signin"),))
             i=int(p.rsplit("/",1)[1])
             return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1><h2>Example Curriculum</h2><div data-section-title="Section {1 if i<=3 else 2}">Lesson content</div><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
+        if p=="/public/signed-source":
+            from html import escape
+            url=origin+"/public/signed.pdf?part=one&X-Amz-Credential=fixture&X-Amz-Signature="+signed_generation+"&X-Amz-Expires=30"
+            return self.send(200,'<title>Signed original</title><h1>Signed original</h1><a download href="'+escape(url)+'">Signed PDF</a>')
+        if p=="/public/signed.pdf":
+            from urllib.parse import parse_qs
+            global signed_requests
+            signed_requests+=1
+            signature=parse_qs(urlsplit(self.path).query).get("X-Amz-Signature",[])
+            if signature!=[signed_generation]:return self.send(403,"Expired")
+            return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/extensionless-start":
             return self.send(200,'<html><title>Certificate page</title><h1>Certificate page</h1><a href="/public/certificate/export/one" download>Download file</a></html>')
         if p=="/public/certificate/export/one":
@@ -243,6 +256,19 @@ try:
         app.endpoint_override=ep;app.sf_id_override=sf_id
         app.url.set(origin+path(3));app.destination.set(str(ROOT/"outputs"))
         root.update()
+        # Explain and preview built-in naming fields before any discovery.
+        from tkinter import ttk
+        app.show_template_help();root.update()
+        preview_window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+        field_table=next(w for w in descendants(preview_window) if isinstance(w,ttk.Treeview))
+        assert "Heading" in field_table.get_children() and "Course" in field_table.get_children()
+        assert field_table.item("Heading","values")[2]=="Variables"
+        preview_window.destroy();root.update()
+        record("pre_discovery_naming_examples",True)
         def pump(maxwait):
             until=time.monotonic()+maxwait
             while app.active and time.monotonic()<until:
@@ -455,6 +481,7 @@ try:
         assert any(x.name=="opaque-document.pdf" for x in pdf)
         tracks=list((ROOT/"public_outputs").rglob("*.vtt"))
         assert len(tracks)==1 and tracks[0].read_text(encoding="utf8").startswith("WEBVTT")
+        assert tracks[0].name=="Public Resource Index - en subtitles.vtt", tracks[0].name
         media=list((ROOT/"public_outputs").rglob("*.mp4"))
         assert len(media)==2
         inspected=[]
@@ -555,6 +582,31 @@ try:
         assert row in app.done and app.paths[row].suffix==".pdf"
         record("extensionless_output_type",{"actual_pdf":True,"receipt_reused":True,"no_discovery_download":True,"resumed":True})
 
+        # Expire a selected signed original after discovery. Acquisition must
+        # reopen its exact source page, observe the fresh address, preserve the
+        # original receipt identity and acquire the actual bytes.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/public/signed-source");app.scope.set(origin+"/public/")
+        app.destination.set(str(ROOT/"signed-renewal"));root.update()
+        app.discover_btn.invoke();pump(120)
+        assert signed_requests==0 and len(app.pages)==2
+        row=next(i for i,p in enumerate(app.pages) if p.kind=="file")
+        source=app.pages[row];original=app.paths[row]
+        assert "X-Amz-Signature=old" in source.url
+        signed_generation="fresh"
+        app.selected={row};app.refresh();app.acquire_btn.invoke();pump(90)
+        assert row in app.done,app.row_status
+        assert (ROOT/"signed-renewal"/app.paths[row]).read_bytes()==PDF_BYTES.encode("utf8")
+        assert any(e["event"]=="resource_locator_refreshed" for e in app.diagnostics)
+        assert signed_requests==2
+        before_requests=signed_requests
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            repeated=executor.submit(app_controller.capture,[source],[original],ROOT/"signed-renewal",ep).result(timeout=90)
+        assert repeated[0][0] and signed_requests==before_requests
+        record("signed_locator_refresh",{"expired_original_denied":True,"source_revisited":True,
+            "exact_pdf":True,"receipt_reused":True,"original_inventory_retained":True})
+
         # Course-scoped real browser discovery; the enrolled alias and lesson
         # directory differ. A cap must be visible as deferred coverage.
         root.destroy();root=tk.Tk();app=App(root)
@@ -588,17 +640,24 @@ try:
         record("course_scope_and_cap",{"expected":7,"observed":len(app.pages),
             "foreign_course_requests":foreign_course_requests,"page_cap_deferred":deferred,
             "curriculum_aliases":len(app.lecture_aliases),"cached_naming":True,"actual_run_settings":True})
+        root.update()
+        assert not app.settings_visible and app.tree.winfo_height()>=230
+        app.set_settings_visible(True);root.update()
+        assert app.url_entry.winfo_viewable()
+        app.set_settings_visible(False);root.update()
+        assert not app.url_entry.winfo_viewable()
         try:
             from PIL import ImageGrab
-            root.update_idletasks()
             x,y=root.winfo_rootx(),root.winfo_rooty()
             ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"course_inventory.png")
-            app.show_template_help();root.update_idletasks()
+            app.show_template_help();root.update()
             window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+            window.lift();root.update();time.sleep(.3);root.update()
             x,y=window.winfo_rootx(),window.winfo_rooty()
             ImageGrab.grab(bbox=(x,y,x+window.winfo_width(),y+window.winfo_height())).save(ROOT/"naming_preview.png")
             window.destroy()
         except Exception as exc:record("course_screenshot_unavailable",str(exc))
+        record("expanded_inventory",{"table_height":app.tree.winfo_height(),"settings_toggle":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

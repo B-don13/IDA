@@ -35,13 +35,20 @@ def extract_candidates(content,source,include_images=False):
             extension=u.path.rsplit("/",1)[-1].lower()
             extension=("."+extension.rsplit(".",1)[-1]) if "." in extension else ""
             marked_download=(node.tag=="a" and node.get("download") is not None)
-            title_hint=(node.get("download") or node.get("title") or
-                        node.get("aria-label") or " ".join(node.itertext()).strip() or
-                        node.get("alt") or "")
+            # Void media elements can acquire unrelated child/script text in
+            # malformed markup. Use explicit labels, and human-facing text
+            # only for anchors; never turn arbitrary DOM script into a filename.
+            anchor_text=" ".join(str(t) for t in node.xpath('.//text()[not(ancestor::script or ancestor::style)]')).strip() if node.tag=="a" else ""
+            title_hint=(node.get("download") or node.get("title") or node.get("aria-label") or
+                        node.get("label") or node.get("alt") or anchor_text or "")
             if not is_resource_link(url,title_hint,marked_download):continue
-            name=(node.get("download") or node.get("title") or
-                  node.get("aria-label") or " ".join(node.itertext()).strip() or
-                  node.get("alt") or u.path.rstrip("/").split("/")[-1] or "Resource")
+            name=title_hint or u.path.rstrip("/").split("/")[-1] or "Resource"
+            if node.tag=="track":
+                language=node.get("srclang","").strip()
+                label=node.get("label","").strip()
+                track_label=" - ".join(dict.fromkeys(x for x in (label,language) if x))
+                if track_label:
+                    name=(source.heading or source.title or name)+" - "+track_label+" subtitles"
             name=" ".join(str(name).split())[:150]
             kind="media" if extension in STREAMS else "file"
             hint=inferred_extension(name) if not extension else ""
@@ -54,3 +61,4 @@ def extract_candidates(content,source,include_images=False):
                                        link_text=title_hint or name,custom=dict(source.custom),
                                        site=source.site,extension_hint=hint))
     return list(result.values())
+

@@ -1,14 +1,5 @@
 name: IDA inventory usability qualification
 on:
-  push:
-    branches: [development/inventory-usability]
-    paths:
-      - 'phase1/**'
-      - 'research/phase1_inventory_view_regression.py'
-      - 'research/phase1_course_scope_contract.py'
-      - 'research/phase1_extensionless_contract.py'
-      - 'research/phase1_desktop_integration.py'
-      - '.github/workflows/ida-inventory-usability.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,4 +36,5 @@ jobs:
         with:
           name: ida-inventory-usability-windows-evidence
           path: ${{ runner.temp }}/phase1-ui-evidence/
+
 

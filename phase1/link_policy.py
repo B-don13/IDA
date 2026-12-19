@@ -7,7 +7,7 @@ RESOURCE_EXTENSIONS=frozenset((
     ".pdf",".doc",".docx",".xls",".xlsx",".ppt",".pptx",".csv",
     ".txt",".epub",".zip",".rar",".7z",".tar",".gz",".png",
     ".jpg",".jpeg",".webp",".gif",".svg",".mp3",".m4a",".wav",
-    ".ogg",".mp4",".webm",".vtt",".srt",".m3u8",".mpd",".bin"))
+    ".ogg",".mp4",".webm",".vtt",".webvtt",".srt",".m3u8",".mpd",".bin"))
 ACTION_ROUTES=re.compile(r"(?:^|/)(?:sign[_-]?out|log[_-]?out|delete[_-]?account)(?:/|$)",re.I)
 DOWNLOAD_ROUTE=re.compile(r"(?:^|[/_-])(?:download|attachment|export)(?:$|[/_-])",re.I)
 DOWNLOAD_ENDPOINT=re.compile(r"(?:video|audio|media|file|document|pdf)[_-]download(?:[_/-]|$)",re.I)
@@ -37,3 +37,4 @@ def inferred_extension(text):
     if re.search(r"\bpdf\b",label):return ".pdf"
     if re.search(r"\bzip\b",label):return ".zip"
     return ""
+

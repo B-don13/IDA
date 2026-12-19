@@ -7,7 +7,7 @@ from pathlib import Path,PurePosixPath
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
 from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
-from .metadata import plan_paths, render_template
+from .metadata import Page, plan_paths, render_template
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
@@ -35,7 +35,7 @@ class App:
         self.sort_descending=False
         self.visible_rows=[]
         self.custom_selectors={};self.preset_name=tk.StringVar()
-        self.status=tk.StringVar(value="Open your textbook in Chrome, sign in normally, then enter its address.")
+        self.status=tk.StringVar(value="Enter a website address. For signed-in sites, open the site in Chrome first.")
         style=ttk.Style(root)
         try:style.theme_use("clam")
         except tk.TclError:pass
@@ -46,8 +46,14 @@ class App:
         style.configure("Treeview.Heading",font=("Segoe UI",10,"bold"))
         style.configure("Primary.TButton",font=("Segoe UI",10,"bold"))
         body=ttk.Frame(root,padding=18);body.pack(fill="both",expand=True)
-        ttk.Label(body,text="Information Discovery & Acquisition",style="Heading.TLabel").pack(anchor="w",pady=(0,12))
-        form=ttk.Frame(body);form.pack(fill="x");form.columnconfigure(1,weight=1)
+        self.settings_visible=True
+        self.header=ttk.Frame(body);self.header.pack(fill="x",pady=(0,9))
+        ttk.Label(self.header,text="Information Discovery & Acquisition",style="Heading.TLabel").pack(side="left")
+        self.settings_button=ttk.Button(self.header,text="Hide settings",command=self.toggle_settings)
+        self.settings_button.pack(side="right")
+        ttk.Button(self.header,text="Naming preview",command=self.show_template_help).pack(side="right",padx=6)
+        self.setup=ttk.Frame(body);self.setup.pack(fill="x",after=self.header)
+        form=ttk.Frame(self.setup);form.pack(fill="x");form.columnconfigure(1,weight=1)
         ttk.Label(form,text="Website address").grid(row=0,column=0,sticky="w",pady=4)
         self.url_entry=ttk.Entry(form,textvariable=self.url);self.url_entry.grid(row=0,column=1,sticky="ew",padx=8)
         self.discover_btn=ttk.Button(form,text="Discover pages",style="Primary.TButton",command=self.start_discover);self.discover_btn.grid(row=0,column=2,sticky="ew")
@@ -65,12 +71,12 @@ class App:
         ttk.Label(form,text="Folder template (optional)").grid(row=4,column=0,sticky="w",pady=4)
         self.folder_entry=ttk.Entry(form,textvariable=self.folder_template);self.folder_entry.grid(row=4,column=1,sticky="ew",padx=8)
         ttk.Button(form,text="Naming help / preview",command=self.show_template_help).grid(row=3,column=2,rowspan=2,sticky="ew")
-        options=ttk.Frame(body);options.pack(fill="x",pady=12)
+        options=ttk.Frame(self.setup);options.pack(fill="x",pady=(8,6))
         ttk.Label(options,text="File name:").pack(side="left")
         name=ttk.Combobox(options,textvariable=self.name_mode,values=["Heading","Title"],width=10,state="readonly");name.pack(side="left",padx=6);name.bind("<<ComboboxSelected>>",lambda e:self.refresh())
         self.section_check=ttk.Checkbutton(options,text="Section folders",variable=self.section_folders,command=self.refresh);self.section_check.pack(side="left",padx=8)
         self.config_controls=[name,self.section_check,self.dest_entry,self.browse_btn,self.filename_entry,self.folder_entry]
-        settings=ttk.Frame(body);settings.pack(fill="x",pady=(0,7))
+        settings=ttk.Frame(self.setup);settings.pack(fill="x",pady=(0,7))
         ttk.Label(settings,text="Website settings:").pack(side="left")
         self.preset_box=ttk.Combobox(settings,textvariable=self.preset_name,width=20)
         self.preset_box.pack(side="left",padx=5)
@@ -86,7 +92,7 @@ class App:
         self.crawl_btn=ttk.Button(options,text="Crawl limits…",command=self.crawl_options);self.crawl_btn.pack(side="right",padx=4)
         self.image_check=ttk.Checkbutton(options,text="Individual images",variable=self.include_images)
         self.image_check.pack(side="right",padx=5)
-        group_strip=ttk.Frame(body);group_strip.pack(fill="x",pady=(0,8),before=settings)
+        group_strip=ttk.Frame(body);group_strip.pack(fill="x",pady=(0,8),before=actions)
         ttk.Label(group_strip,text="Course / section group:").pack(side="left",padx=(0,8))
         self.group=tk.StringVar()
         self.group_box=ttk.Combobox(group_strip,textvariable=self.group,width=62,height=25,state="readonly")
@@ -114,11 +120,13 @@ class App:
         ttk.Checkbutton(filters,text="Group only",variable=self.group_only,
                         command=self.refresh).pack(side="left",padx=4)
         ttk.Button(filters,text="Clear filters",command=self.clear_filters).pack(side="left",padx=6)
-        ttk.Label(filters,textvariable=self.selection_summary).pack(side="right",padx=(8,0))
+        metrics=ttk.Frame(body);metrics.pack(fill="x",pady=(0,5))
+        ttk.Label(metrics,text="Double-click a row for full resource details.").pack(side="left")
+        ttk.Label(metrics,textvariable=self.selection_summary).pack(side="right")
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
         self.tree=ttk.Treeview(grid,columns=("selected","type","heading","path","status"),show="headings",selectmode="none")
-        self.columns=[("selected","Save",60),("type","Type",105),("heading","Page / resource",310),
-                      ("path","Output file (preview)",475),("status","Status",155)]
+        self.columns=[("selected","Save",60),("type","Type",95),("heading","Page / resource",245),
+                      ("path","Output file (preview)",340),("status","Status",140)]
         for col,label,width in self.columns:
             self.tree.heading(col,text=label,command=lambda col=col:self.sort_by(col))
             self.tree.column(col,width=width,minwidth=55 if col=="selected" else 90,
@@ -142,6 +150,16 @@ class App:
         self.search_text.trace_add("write",lambda *_:self.refresh())
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.poll_id=self.root.after(100,self.poll);self.root.bind("<Destroy>",self.cancel_poll,add="+");self.refresh()
+    def toggle_settings(self):
+        self.set_settings_visible(not self.settings_visible)
+    def set_settings_visible(self,visible):
+        self.settings_visible=bool(visible)
+        if self.settings_visible:
+            self.setup.pack(fill="x",after=self.header)
+            self.settings_button.configure(text="Hide settings")
+        else:
+            self.setup.pack_forget()
+            self.settings_button.configure(text="Show settings")
     def cancel_poll(self,event):
         if event.widget is self.root:
             try:self.root.after_cancel(self.poll_id)
@@ -241,8 +259,10 @@ class App:
         dialog=tk.Toplevel(self.root)
         dialog.title("File names and folders — examples and live preview")
         dialog.transient(self.root)
-        dialog.geometry("810x650")
-        dialog.minsize(690,560)
+        width=min(830,self.root.winfo_screenwidth()-36)
+        height=min(660,self.root.winfo_screenheight()-92)
+        dialog.geometry(f"{width}x{height}+{max(0,(self.root.winfo_screenwidth()-width)//2)}+{max(0,(self.root.winfo_screenheight()-height)//2-20)}")
+        dialog.minsize(690,520)
         frame=ttk.Frame(dialog,padding=18)
         frame.pack(fill="both",expand=True)
         ttk.Label(frame,text="Naming the acquired files",style="Heading.TLabel").pack(anchor="w",pady=(0,10))
@@ -279,31 +299,42 @@ class App:
         sample_rows=[i for i in range(len(self.pages)) if i in self.selected] or list(range(len(self.pages)))
         if sample_rows:
             sample.configure(values=[f"{resource_type(self.pages[i])}: {self.pages[i].heading or self.pages[i].title}" for i in sample_rows])
-            sample.current(0)
-        fields=ttk.Treeview(frame,columns=("field","value"),show="headings",height=6)
-        fields.heading("field",text="Available field")
-        fields.heading("value",text="Value for the selected sample")
-        fields.column("field",width=180,stretch=False)
-        fields.column("value",width=540)
-        fields.pack(fill="both",expand=True)
+        else:sample.configure(values=["Illustrative example — no website discovered yet"])
+        sample.current(0)
+        example_page=Page("https://example.com/course/lesson-2","Lesson 2 | Example Course","Variables",
+                          "Section 1","Example Course",False,site="example.com",h1="Variables",
+                          h2="Python Basics",h3="Practice",published="2026-01-01",modified="2026-02-01",
+                          custom={k:"Example value" for k in self.custom_selectors})
+        descriptions={"Heading":"Main page or resource name","Title":"Page title (browser tab)",
+            "Course":"Identified course name","Section":"Chapter or section name","Site":"Website name",
+            "ResourceType":"HTML, original file or media","H1":"First H1 heading","H2":"First H2 heading",
+            "H3":"First H3 heading","LinkText":"Label of a discovered link","PublishedDate":"Published date, when present",
+            "ModifiedDate":"Modified date, when present","AcquisitionDate":"Today's acquisition date",
+            "SourcePage":"Parent page of a resource"}
+        field_frame=ttk.Frame(frame);field_frame.pack(fill="both",expand=True)
+        fields=ttk.Treeview(field_frame,columns=("field","meaning","value"),show="headings",height=6)
+        for col,label,col_width in (("field","Available field",135),("meaning","Meaning",235),
+              ("value","Discovered value" if sample_rows else "Illustrative value",330)):
+            fields.heading(col,text=label)
+            fields.column(col,width=col_width,stretch=col=="value")
+        scrollbar=ttk.Scrollbar(field_frame,orient="vertical",command=fields.yview)
+        fields.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right",fill="y")
+        fields.pack(side="left",fill="both",expand=True)
         def update_preview(*_):
             fields.delete(*fields.get_children())
-            if not sample_rows:
-                preview.set("Preview appears here after discovery. No download required.")
-                return
-            position=max(0,sample.current())
-            i=sample_rows[position]
-            p=self.pages[i]
-            keys=("Heading","Title","Course","Section","Site","ResourceType","H1","H2","H3",
-                  "LinkText","PublishedDate","ModifiedDate","AcquisitionDate","SourcePage",*p.custom)
+            i=sample_rows[max(0,sample.current())] if sample_rows else 0
+            p=self.pages[i] if sample_rows else example_page
+            keys=(*descriptions,*p.custom)
             for key in keys:
                 value=render_template(p,"{"+key+"}")
-                fields.insert("","end",iid=key,values=("{"+key+"}",value or "(not found on this resource)"))
+                fields.insert("","end",iid=key,values=("{"+key+"}",descriptions.get(key,"Custom metadata"),
+                    value or ("(not found on this resource)" if sample_rows else "(not in this example)")))
             try:
-                planned=plan_paths(self.pages,section_folders=self.section_folders.get(),
-                    use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),
-                    folder_template=self.folder_template.get())
-                preview.set(str(self.locked_paths.get(p.url,planned[i]) if self.locked_paths else planned[i]))
+                planned=plan_paths(self.pages if sample_rows else [example_page],
+                    section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",
+                    filename_template=self.name_template.get(),folder_template=self.folder_template.get())
+                preview.set(str(self.locked_paths.get(p.url,planned[i]) if sample_rows and self.locked_paths else planned[i]))
             except ValueError as error:preview.set(str(error))
         sample.bind("<<ComboboxSelected>>",update_preview)
         def insert_field(target):
@@ -313,7 +344,7 @@ class App:
         insert_buttons=[ttk.Button(insert_bar,text="Insert into file name",command=lambda:insert_field(name)),
                         ttk.Button(insert_bar,text="Insert into folder",command=lambda:insert_field(folder))]
         for button in insert_buttons:button.pack(side="left",padx=(0,6))
-        ttk.Label(frame,text="Actual output preview:").pack(anchor="w")
+        ttk.Label(frame,text="Actual output preview:" if sample_rows else "Illustrative output preview:").pack(anchor="w")
         ttk.Label(frame,textvariable=preview,wraplength=740,justify="left").pack(anchor="w",pady=(3,10))
         bar=ttk.Frame(frame);bar.pack(fill="x")
         ttk.Button(bar,text="Close",command=dialog.destroy).pack(side="right")
@@ -466,6 +497,7 @@ class App:
         self.diagnostics=[{"event":"inventory_resumed","rows":len(rows),"verified_saved":len(self.done)}]
         self.operation_errors=[]
         self.status.set(f"Inventory resumed: {len(self.pages)} resources, {len(self.done)} existing files verified. No website recrawl.")
+        if self.pages:self.set_settings_visible(False)
         self.refresh()
     def choose_dir(self):
         p=filedialog.askdirectory(initialdir=self.destination.get())
@@ -591,7 +623,21 @@ class App:
         i=self.tree.identify_row(e.y)
         if i:
             index=int(i)
-            messagebox.showinfo("Page details",self.pages[index].url+"\n\nOutput: "+str(self.paths[index])+"\n\n"+self.row_status.get(index,"Ready"))
+            p=self.pages[index]
+            dialog=tk.Toplevel(self.root);dialog.title("Resource details")
+            dialog.transient(self.root);dialog.geometry("760x420")
+            frame=ttk.Frame(dialog,padding=12);frame.pack(fill="both",expand=True)
+            text=tk.Text(frame,wrap="word",font=("Segoe UI",11))
+            scrollbar=ttk.Scrollbar(frame,orient="vertical",command=text.yview)
+            text.configure(yscrollcommand=scrollbar.set)
+            scrollbar.pack(side="right",fill="y");text.pack(side="left",fill="both",expand=True)
+            text.insert("1.0","\n\n".join([f"Name: {p.heading or p.title}",
+                f"Title: {p.title}",f"Type: {resource_type(p)}",
+                f"Course: {p.course or '(not identified)'}",f"Section: {p.section or '(not identified)'}",
+                f"Address: {p.url}",f"Source page: {p.source_page or p.url}",
+                f"Output: {self.paths[index]}",f"Status: {self.row_status.get(index,'Ready')}"]))
+            text.configure(state="disabled")
+            ttk.Button(dialog,text="Close",command=dialog.destroy).pack(anchor="e",padx=12,pady=(0,12))
     def refresh(self):
         naming_error=None
         try:
@@ -757,6 +803,7 @@ class App:
                     self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
                     if self.lecture_aliases:
                         self.scope_display.set(f"Effective scope: {self.inventory_key[1]}  •  {len(self.lecture_aliases)} curriculum lesson routes")
+                    if self.pages:self.set_settings_visible(False)
                     self.refresh();self.save_session()
                 elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()

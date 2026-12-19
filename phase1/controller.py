@@ -14,6 +14,7 @@ from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
 from .media_kind import unsupported_media_reason
+from .locator_refresh import authorization_failure,refresh_from_browser
 from .streaming import stream_original
 from .file_output import reconcile_original_target,provisional_file_type
 import requests
@@ -239,13 +240,28 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             diagnostic({"event":"existing_file_verified","url":p.url,"path":str(rel)})
                             continue
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
+                    def refresh_locator(err):
+                        if stopped() or not authorization_failure(err):return None
+                        progress(i,"Checking the original page for a current resource address")
+                        try:fresh=refresh_from_browser(context,p,stopped=stopped)
+                        except Exception: return None
+                        if fresh:
+                            diagnostic({"event":"resource_locator_refreshed","url":p.url,
+                                        "source":p.source_page,"method":"verified_source_page"})
+                        return fresh
                     if p.kind=="media":
                         progress(i,"Acquiring supported non-DRM media using yt-dlp")
-                        # Native cookie scoping: only the browser cookies applicable
-                        # to this media origin are handed to the selected engine.
-                        cookies=context.cookies([p.url])
-                        result=acquire_stream(p.url,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
-                                              browser_cookies=cookies,http_headers={"Referer":p.source_page} if p.source_page else None)
+                        # Native cookie scoping; one retry using a freshly observed
+                        # equivalent signed URL, while retaining original receipt identity.
+                        def download_media(address):
+                            return acquire_stream(address,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
+                                browser_cookies=context.cookies([address]),
+                                http_headers={"Referer":p.source_page} if p.source_page else None)
+                        try:result=download_media(p.url)
+                        except Exception as err:
+                            fresh=refresh_locator(err)
+                            if not fresh:raise
+                            result=download_media(fresh)
                         diagnostic({"event":"media_acquired","url":p.url,**result,"source":p.source_page,
                                     "duration_ms":round((time.monotonic()-capture_started)*1000)})
                         try:output_receipt.record(rel,p)
@@ -258,18 +274,25 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         provisional=rel
                         def resolve_file(path,mime,disposition):
                             return reconcile_original_target(p,path,mime,disposition,reserved)
-                        try:
-                            cookies=context.cookies([p.url])
-                            record=stream_original(p.url,dest,cookies,source_page=p.source_page,
+                        address=p.url
+                        def download_original(address):
+                            return stream_original(address,dest,context.cookies([address]),source_page=p.source_page,
                                                    stopped=stopped,progress=lambda msg:progress(i,msg),
                                                    expected_suffix=p.extension_hint,resolve_target=resolve_file)
+                        try:
+                            try:record=download_original(address)
+                            except requests.HTTPError as err:
+                                fresh=refresh_locator(err)
+                                if not fresh:raise
+                                address=fresh
+                                record=download_original(address)
                             dest=Path(record.pop("output_path"))
                         except requests.HTTPError as err:
                             # The official native browser request is a bounded
                             # fallback for providers needing browser-only auth.
                             if err.response is None or err.response.status_code not in (401,403):raise
                             diagnostic({"event":"native_browser_request_fallback","url":p.url,"reason":"Cookie-auth HTTP access denied"})
-                            response=context.request.get(p.url,timeout=60000)
+                            response=context.request.get(address,timeout=60000)
                             if not response.ok:raise RuntimeError(f"Native file request returned HTTP {response.status}")
                             media=response.headers.get("content-type","").lower().split(";",1)[0]
                             if media in ("text/html","application/xhtml+xml"):

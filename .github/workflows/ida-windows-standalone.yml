@@ -1,7 +1,7 @@
 name: IDA standalone Windows build qualification
 on:
   push:
-    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe, development/windows-installer, development/release-candidate, development/individual-images, development/final-integration, development/test3-integrated-candidate]
+    branches: [research/windows-standalone, development/consolidated-v1, development/windowed-exe, development/windows-installer, development/release-candidate, development/individual-images, development/final-integration, development/test3-integrated-candidate, development/inventory-usability]
     paths: ['ida_entry.py','ida.spec','research/ida_standalone_package.py',
             '.github/workflows/ida-windows-standalone.yml','phase1/**','installer/IDA.iss','research/ida_installer_qualification.py']
 permissions:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 32
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +26,16 @@ jobs:
       - run: pyinstaller --noconfirm --clean ida.spec
       - run: python -m pip install Pillow
       - run: python -m playwright install chromium
+      - name: Inventory, course scope, and original transfer contracts
+        run: |
+          python -m research.phase1_inventory_view_regression
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m research.phase1_course_scope_contract
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m research.phase1_extensionless_contract
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real browser signed resource renewal contract
+        run: python -m research.phase1_locator_refresh_contract
       - name: Exercise bundled Scrapy worker in complete Windows integration
         run: |
           $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA-Worker.exe).Path
@@ -70,10 +80,9 @@ jobs:
         if: always()
         with:
           name: IDA-Standalone-Windows-integration-evidence
-          path: |
-            ${{ runner.temp }}/phase1-ui-evidence/report.json
-            ${{ runner.temp }}/phase1-ui-evidence/desktop.png
+          path: ${{ runner.temp }}/phase1-ui-evidence/
       - uses: actions/upload-artifact@v4
         with:
           name: IDA-Standalone-Windows-candidate
           path: ${{ runner.temp }}/ida-exe-artifact/
+
