@@ -1,0 +1,25 @@
+name: IDA isolated native subtitle proof
+on:
+  push:
+    branches: [research/native-caption-assembly]
+    paths: ['research/ida_caption_native_proof.py', '.github/workflows/ida-native-caption-proof.yml']
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install yt-dlp==2026.12.12
+      - run: python -m research.ida_caption_native_proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-caption-proof
+          path: caption-native-proof.json
