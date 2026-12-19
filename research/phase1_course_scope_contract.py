@@ -56,3 +56,9 @@ assert unsupported_media_reason(caption)
 assert not unsupported_media_reason(video) and not unsupported_media_reason(vtt)
 assert [p.suffix for p in plan_paths([caption,video,vtt])]==[".m3u8",".mp4",".vtt"]
 print("PASS: text-labelled HLS playlist no longer has a misleading movie output; VTT and regular stream remain eligible")
+
+from phase1.identity import logical_url
+assert logical_url(host)==logical_url(host+"/")
+assert logical_url(host+"?mode=one")==host+"/?mode=one"
+assert logical_url(host+"/path")!=logical_url(host+"/path/")
+print("PASS: equivalent origin-root canonical addresses; preserve actual path and query distinctions")

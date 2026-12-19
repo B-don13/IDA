@@ -6,6 +6,7 @@ on:
       - 'phase1/**'
       - 'research/phase1_inventory_view_regression.py'
       - 'research/phase1_course_scope_contract.py'
+      - 'research/phase1_extensionless_contract.py'
       - 'research/phase1_desktop_integration.py'
       - '.github/workflows/ida-inventory-usability.yml'
   workflow_dispatch:
@@ -35,6 +36,8 @@ jobs:
         run: python -m research.phase1_inventory_view_regression
       - name: Course route and inventory contracts
         run: python -m research.phase1_course_scope_contract
+      - name: Extensionless original-file integration
+        run: python -m research.phase1_extensionless_contract
       - name: Real Chrome and SingleFile GUI regression
         run: python -m research.phase1_desktop_integration
       - uses: actions/upload-artifact@v4

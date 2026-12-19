@@ -5,7 +5,7 @@ digest is needed for exact identity. A corrupt/missing receipt never authorizes
 overwriting an existing file.
 """
 import hashlib, json, os, tempfile
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
 
 NAME="IDA-acquisition-receipt.json"
@@ -46,13 +46,26 @@ class Receipt:
         except OSError:
             return False
 
-    def record(self,rel,page):
+    def promoted_path(self,provisional,page):
+        # Only reuse a verified promotion of this exact original planned path.
+        # The user can intentionally acquire the same resource to a different path.
+        if self.error:return None
+        for saved,entry in self.entries.items():
+            if not isinstance(entry,dict) or entry.get("provisional_path")!=provisional.as_posix():continue
+            rel=PurePosixPath(saved)
+            if rel.is_absolute() or ".." in rel.parts:continue
+            if self.matches(rel,page):return rel
+        return None
+
+    def record(self,rel,page,provisional_path=None):
         if self.error:raise ValueError(self.error)
         dest=self.folder.joinpath(*rel.parts)
         self.entries[rel.as_posix()]={"source":public_identity(page.url),
             "source_sha256":url_id(page.url),"sha256":digest(dest),
             "heading":page.heading,"section":page.section,
             "kind":page.kind,"parent":public_identity(page.source_page) if page.source_page else ""}
+        if provisional_path is not None and provisional_path!=rel:
+            self.entries[rel.as_posix()]["provisional_path"]=provisional_path.as_posix()
         fd,tmp=tempfile.mkstemp(prefix=".ida-receipt-",suffix=".tmp",dir=self.folder)
         try:
             with os.fdopen(fd,"w",encoding="utf-8") as stream:
@@ -60,3 +73,4 @@ class Receipt:
             os.replace(tmp,self.path)
         finally:
             Path(tmp).unlink(missing_ok=True)
+

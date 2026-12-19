@@ -3,7 +3,7 @@ import queue, threading, tkinter as tk, json, re
 from dataclasses import asdict
 from . import __version__
 from tkinter import ttk, filedialog, messagebox, simpledialog
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
 from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
@@ -13,6 +13,7 @@ from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
 from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key
 from .media_kind import unsupported_media_reason
+from .file_output import provisional_file_type
 
 class App:
     def __init__(self,root):
@@ -626,7 +627,7 @@ class App:
             p=self.pages[i];path=self.paths[i]
             self.tree.insert("","end",iid=str(i),values=(
                 "Yes" if i in self.selected else "No",resource_type(p),
-                p.heading or p.title,str(path),self.row_status.get(i,"Ready")))
+                p.heading or p.title,str(path),self.row_status.get(i,"Type confirmed on acquisition" if provisional_file_type(p,path) else "Ready")))
         if self.visible_rows:self.tree.yview_moveto(old_scroll)
         self.discover_btn.state(["disabled"] if self.active else ["!disabled"])
         fresh=self.inventory_key==self.input_key()
@@ -761,7 +762,14 @@ class App:
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
                 elif kind=="captured":
                     for i,(ok,msg) in e[2].items():
-                        if ok:self.done.add(e[1][i])
+                        if ok:
+                            row=e[1][i]
+                            self.done.add(row)
+                            actual=PurePosixPath(Path(msg).relative_to(Path(self.destination.get().strip())).as_posix())
+                            if actual!=self.paths[row]:
+                                if self.locked_paths is None:self.locked_paths={p.url:self.paths[k] for k,p in enumerate(self.pages)}
+                                self.locked_paths[self.pages[row].url]=actual
+                                self.paths[row]=actual
                     failures=sum(v.startswith("Failed") for v in self.row_status.values())
                     self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
                     self.save_session()

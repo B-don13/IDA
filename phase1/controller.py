@@ -1,7 +1,7 @@
 """Thin orchestration: existing Scrapy, Chrome CDP and SingleFile extension."""
 import asyncio
 from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 import os, re, time, tempfile, uuid, subprocess, sys, json, queue, threading
 from urllib.parse import urlsplit
 from lxml import html
@@ -15,6 +15,7 @@ from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
 from .media_kind import unsupported_media_reason
 from .streaming import stream_original
+from .file_output import reconcile_original_target,provisional_file_type
 import requests
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
 SINGLEFILE_ID="mpiodijhokgodhhofbcjdecpffjipkle"
@@ -199,6 +200,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
     results={}
     folder=Path(folder)
     output_receipt=Receipt(folder)
+    reserved={str(folder.joinpath(*rel.parts)).casefold() for rel in paths}
     if output_receipt.error:raise ValueError(output_receipt.error+"; choose another output folder.")
     with sync_playwright() as pw:
         browser=pw.chromium.connect_over_cdp(endpoint,timeout=30000)
@@ -225,6 +227,12 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                 try:
                     if (reason:=unsupported_media_reason(p)):
                         raise ValueError(reason)
+                    promoted=output_receipt.promoted_path(rel,p) if provisional_file_type(p,dest) else None
+                    if promoted is not None:
+                        actual=folder.joinpath(*promoted.parts)
+                        results[i]=(True,str(actual));progress(i,"Already saved (verified file type and receipt)")
+                        diagnostic({"event":"existing_file_verified","url":p.url,"path":str(promoted)})
+                        continue
                     if dest.exists():
                         if output_receipt.matches(rel,p):
                             results[i]=(True,str(dest));progress(i,"Already saved (verified receipt)")
@@ -247,11 +255,15 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         continue
                     if p.kind=="file":
                         progress(i,"Streaming original file using Requests")
+                        provisional=rel
+                        def resolve_file(path,mime,disposition):
+                            return reconcile_original_target(p,path,mime,disposition,reserved)
                         try:
                             cookies=context.cookies([p.url])
                             record=stream_original(p.url,dest,cookies,source_page=p.source_page,
                                                    stopped=stopped,progress=lambda msg:progress(i,msg),
-                                                   expected_suffix=p.extension_hint)
+                                                   expected_suffix=p.extension_hint,resolve_target=resolve_file)
+                            dest=Path(record.pop("output_path"))
                         except requests.HTTPError as err:
                             # The official native browser request is a bounded
                             # fallback for providers needing browser-only auth.
@@ -262,6 +274,10 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             media=response.headers.get("content-type","").lower().split(";",1)[0]
                             if media in ("text/html","application/xhtml+xml"):
                                 raise ValueError("Native request returned HTML instead of original file")
+                            suffix=MIME_SUFFIX.get(media)
+                            if p.extension_hint and suffix and p.extension_hint!=suffix:
+                                raise ValueError("Resource format conflicts with preview: "+media)
+                            dest=resolve_file(dest,media,response.headers.get("content-disposition",""))
                             size=response.headers.get("content-length")
                             if not size or int(size)>64000000:raise ValueError("Browser-only response too large or unknown size to buffer")
                             content=response.body()
@@ -275,10 +291,14 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             finally:Path(tmp).unlink(missing_ok=True)
                             record={"engine":"playwright_native_fallback","bytes":len(content),
                                     "content_type":media,"streamed":False}
+                        rel=PurePosixPath(dest.relative_to(folder).as_posix())
+                        reserved.add(str(dest).casefold())
+                        if rel!=provisional:
+                            diagnostic({"event":"file_type_resolved","url":p.url,"planned_path":str(provisional),"saved_path":str(rel)})
                         diagnostic({"event":"original_file_acquired","url":p.url,**record,
                                     "source":p.source_page,
                                     "duration_ms":round((time.monotonic()-capture_started)*1000)})
-                        try:output_receipt.record(rel,p)
+                        try:output_receipt.record(rel,p,provisional_path=provisional)
                         except (OSError,ValueError) as exc:
                             diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
                         results[i]=(True,str(dest));progress(i,"Saved original file")

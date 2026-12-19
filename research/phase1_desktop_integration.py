@@ -16,6 +16,7 @@ transient_fault=False
 block_course_test=False
 route_download_requests=0
 foreign_course_requests=0
+extensionless_requests=0
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -53,6 +54,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(302,"",headers=(("Location","/signin"),))
             i=int(p.rsplit("/",1)[1])
             return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1><h2>Example Curriculum</h2><div data-section-title="Section {1 if i<=3 else 2}">Lesson content</div><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
+        if p=="/public/extensionless-start":
+            return self.send(200,'<html><title>Certificate page</title><h1>Certificate page</h1><a href="/public/certificate/export/one" download>Download file</a></html>')
+        if p=="/public/certificate/export/one":
+            global extensionless_requests
+            extensionless_requests+=1
+            return self.send(200,PDF_BYTES,"application/pdf")
         if p=="/public/marked-download":
             return self.send(200,'''<html><title>Example Lesson</title>
                 <h1>Example Lesson</h1>
@@ -523,6 +530,30 @@ try:
         record("download_route_guard",{"no_unselected_downloads":True,
             "resource_discovered":True,"source_associated":True,
             "original_mp4_verified":True,"decoded":True})
+
+        # Explicitly selected extensionless PDF: extension is corrected at
+        # acquisition, and the actual path propagates to GUI, receipt and resume.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/public/extensionless-start");app.scope.set(origin+"/public/")
+        app.destination.set(str(ROOT/"extensionless"));root.update()
+        app.discover_btn.invoke();pump(120)
+        assert extensionless_requests==0
+        row=next(i for i,p in enumerate(app.pages) if p.kind=="file")
+        assert app.paths[row].suffix==".bin"
+        original=app.paths[row];source=app.pages[row]
+        app.selected={row};app.refresh();app.acquire_btn.invoke();pump(90)
+        assert row in app.done and app.paths[row].suffix==".pdf"
+        actual=ROOT/"extensionless"/app.paths[row]
+        assert actual.read_bytes()==PDF_BYTES.encode("utf8")
+        before_requests=extensionless_requests
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            repeated=executor.submit(app_controller.capture,[source],[original],ROOT/"extensionless",ep).result(timeout=90)
+        assert repeated[0][0] and extensionless_requests==before_requests
+        app.load_session(ROOT/"extensionless"/SESSION_NAME)
+        assert row in app.done and app.paths[row].suffix==".pdf"
+        record("extensionless_output_type",{"actual_pdf":True,"receipt_reused":True,"no_discovery_download":True,"resumed":True})
 
         # Course-scoped real browser discovery; the enrolled alias and lesson
         # directory differ. A cap must be visible as deferred coverage.

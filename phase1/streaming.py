@@ -10,7 +10,7 @@ import requests
 
 def stream_original(url, destination, browser_cookies=(), source_page="",
                     stopped=lambda:False, progress=lambda message:None, chunk_size=262144,
-                    expected_suffix=""):
+                    expected_suffix="",resolve_target=None):
     target=Path(destination)
     if target.exists():raise FileExistsError("Destination already exists")
     target.parent.mkdir(parents=True,exist_ok=True)
@@ -41,6 +41,11 @@ def stream_original(url, destination, browser_cookies=(), source_page="",
                         raise ValueError("Resource format conflicts with preview: "+mime)
                     if mime in ("text/html","application/xhtml+xml"):
                         raise ValueError("Resource returned HTML instead of original file (possible login)")
+                    if resolve_target is not None:
+                        resolved=Path(resolve_target(target,mime,response.headers.get("content-disposition","")))
+                        if resolved.parent!=target.parent:raise ValueError("Resolved output must retain the destination folder")
+                        target=resolved
+                        if target.exists():raise FileExistsError("Resolved destination already exists")
                     expected=response.headers.get("content-length")
                     for chunk in response.iter_content(chunk_size=chunk_size):
                         if stopped():raise RuntimeError("File transfer stopped by user")
@@ -55,5 +60,6 @@ def stream_original(url, destination, browser_cookies=(), source_page="",
             if target.exists():raise FileExistsError("Destination created during transfer")
             if os.name=="nt":os.rename(tmp,target)
             else:os.link(tmp,target)
-            return {"bytes":size,"content_type":mime,"engine":"requests","streamed":True}
+            return {"bytes":size,"content_type":mime,"engine":"requests","streamed":True,"output_path":str(target)}
         finally:Path(tmp).unlink(missing_ok=True)
+

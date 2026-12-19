@@ -15,6 +15,10 @@ def sequence_alias(url):
 
 def logical_url(url):
     u=urlsplit(url)
+    # An HTTP origin with no path and with "/" represents the same root.
+    # Preserve query/fragment because they may encode a real application state.
+    if u.scheme in ("http","https") and u.netloc and not u.path:
+        return urlunsplit((u.scheme,u.netloc,"/",u.query,u.fragment))
     # Only remove a verified same-document anchor on this textbook profile.
     # Other sites can use fragments for real application routing.
     if lesson_route(url) and u.fragment=="unit-content":
@@ -28,3 +32,4 @@ def matching_lesson(requested, observed):
         a,b=urlsplit(requested),urlsplit(observed)
         return (a.scheme,a.netloc)==(b.scheme,b.netloc) and lesson_route(observed) and b.path.startswith(a.path.rstrip("/").rsplit("/",1)[0]+"/")
     return True
+
