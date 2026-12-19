@@ -64,3 +64,17 @@ def course_alias_pattern(scope):
     if not numeric_course_id(scope):return None
     return (r"^"+re.escape(f"{s.scheme}://{s.netloc}")+
             r"/courses/[a-zA-Z0-9][a-zA-Z0-9_-]*/lectures/\d+(?:/|[?#]|$)")
+
+def access_problem(requested,observed,status,has_password=False):
+    """Explain what the existing browser actually returned; never infer access."""
+    if status in (401,403):
+        return f"Website returned HTTP {status}; verify access in your existing browser session."
+    if status in (404,410):
+        return f"Website returned HTTP {status}; the requested page is unavailable."
+    if has_password:
+        return "Browser reached a sign-in form. Sign in normally in Chrome, then retry discovery."
+    # A changed URL to a recognized sign-in/SSO route is distinct from an
+    # ordinary out-of-scope site redirect. Don't classify /account as login.
+    if requested!=observed and re.search(r"(?:^|/)(?:log[-_]?in|sign[-_]?in|sso|oauth2?|authorize)(?:/|$)",urlsplit(observed).path,re.I):
+        return "Browser redirected to a sign-in or authorization page. Sign in normally in Chrome, then retry discovery."
+    return ""

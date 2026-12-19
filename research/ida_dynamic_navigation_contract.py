@@ -11,8 +11,14 @@ from phase1.readiness import wait_sync
 from phase1.scrapy_discovery import RouteFingerprinter
 from scrapy import Request
 from phase1.metadata import extract
+from phase1.scope import access_problem
 
 def main():
+    assert "HTTP 403" in access_problem("https://a.test/course","https://a.test/course",403)
+    assert "unavailable" in access_problem("https://a.test/course","https://a.test/course",404)
+    assert "sign-in" in access_problem("https://a.test/course","https://a.test/signin",200)
+    assert "sign-in" in access_problem("https://a.test/course","https://a.test/course",200,True)
+    assert not access_problem("https://a.test/course","https://a.test/account",200)
     fp=RouteFingerprinter()
     assert fp.fingerprint(Request("http://example.test/#/one"))!=fp.fingerprint(Request("http://example.test/#/two"))
     assert fp.fingerprint(Request("http://example.test/#one"))==fp.fingerprint(Request("http://example.test/#two"))
@@ -54,8 +60,11 @@ def main():
                 rows,issues=discover(origin+"/dynamic/index",origin+"/dynamic/",ep,diagnostic=events.append,max_pages=20,max_depth=5)
                 actual={p.url:p for p in rows}
                 expected={origin+"/dynamic/"+p for p in ("index","index#/first","index#/second","guide","last")}
+                output=Path(os.environ.get("IDA_DYNAMIC_PROOF_OUTPUT","ida-dynamic-proof"));output.mkdir(parents=True,exist_ok=True)
+                (output/"discovery.json").write_text(json.dumps({"expected":sorted(expected),"actual":sorted(actual),"issues":issues,"events":events,"requests":requests},indent=2),encoding="utf-8")
                 assert set(actual)==expected,(set(actual),expected,issues,events[-10:])
                 assert not issues,issues
+                assert sum(p=="/dynamic/index" for p,_ in requests)==3,requests
                 root=actual[origin+"/dynamic/index"]
                 assert root.navigation_actions==["Load more","Load more"],root.navigation_actions
                 assert actual[origin+"/dynamic/index#/first"].heading=="First SPA lesson"

@@ -11,6 +11,7 @@ from .identity import logical_url
 from .metadata import extract
 from .observed import candidate, plausible_record
 from .readiness import wait_sync
+from .dynamic_navigation import replay_sync
 from .resources import extract_candidates
 
 # Recognized families; the presence of an actual signature is required.
@@ -78,6 +79,7 @@ def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=2400):
         response=page.goto(resource.source_page,wait_until="domcontentloaded",timeout=35000)
         if response is None or not response.ok or stopped():return None
         content=wait_sync(page,resource.source_page)
+        if resource.navigation_actions:content=replay_sync(page,resource.navigation_actions,stopped=stopped)
         # Canonical identity AND rendered origin/path prevent an unauthenticated
         # redirect or a neighboring page from supplying a different asset.
         actual=logical_url(page.url)

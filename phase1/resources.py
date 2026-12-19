@@ -60,6 +60,7 @@ def extract_candidates(content,source,include_images=False):
                                        source.wgu,kind=kind,source_page=source.url,
                                        link_text=title_hint or name,custom=dict(source.custom),
                                        site=source.site,extension_hint=hint,parent_title=source.title,
-                                       parent_heading=source.heading,custom_status=dict(source.custom_status)))
+                                       parent_heading=source.heading,custom_status=dict(source.custom_status),
+                                       navigation_actions=list(source.navigation_actions)))
     return list(result.values())
 

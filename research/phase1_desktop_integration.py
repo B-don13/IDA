@@ -9,6 +9,7 @@ from phase1.controller import BRIDGE_ID
 from phase1.session import NAME as SESSION_NAME
 from phase1.picker import PICK_SCRIPT
 from research.ida_document_fixtures import PDF_BYTES, DOCX_BYTES
+from research.ida_dynamic_fixture import PAGES as DYNAMIC_PAGES
 # Fictional lesson pages: nested paths, aliases, repeated tab titles, actual h3,
 # runtime-inserted links and a srcdoc frame. No WGU data or real login.
 N=8
@@ -20,6 +21,7 @@ foreign_course_requests=0
 extensionless_requests=0
 signed_generation="old"
 signed_requests=0
+dynamic_forbidden_requests=0
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -37,6 +39,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
+        if p in DYNAMIC_PAGES:
+            if "fixture_session=authorized" not in self.headers.get("Cookie",""):
+                return self.send(302,"",headers=(("Location","/signin"),))
+            return self.send(200,DYNAMIC_PAGES[p])
+        if p in ("/dynamic/forbidden","/outside/forbidden"):
+            global dynamic_forbidden_requests
+            dynamic_forbidden_requests+=1
+            return self.send(403,"Unrelated dynamic control or outside scope")
         # Separate course landing/lesson route families plus a link to many
         # unrelated pages. This stands in for an ordinary enrolled course.
         if p=="/courses/enrolled/417695":
@@ -757,6 +767,33 @@ try:
         except Exception as exc:record("naming_screenshot_unavailable",str(exc))
         finally:window.destroy();root.update()
         record("expanded_inventory",{"table_height":app.tree.winfo_height(),"settings_toggle":True})
+        # Validate selected SPA-state captures and the reproduced additive
+        # disclosure with the actual native SingleFile extension, not HTML mocks.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/dynamic/index");app.scope.set(origin+"/dynamic/")
+        app.destination.set(str(ROOT/"dynamic_outputs"));root.update()
+        app.discover_btn.invoke();pump(120)
+        expected_dynamic={origin+"/dynamic/"+p for p in ("index","index#/first","index#/second","guide","last")}
+        assert {p.url for p in app.pages}==expected_dynamic,[(p.url,p.heading) for p in app.pages]
+        assert not app.discovery_issues,app.discovery_issues
+        assert dynamic_forbidden_requests==0
+        dynamic_index=next(i for i,p in enumerate(app.pages) if p.url==origin+"/dynamic/index")
+        assert app.pages[dynamic_index].navigation_actions==["Load more","Load more"]
+        app.select(True);app.acquire_btn.invoke();pump(180)
+        assert len(app.done)==5,app.row_status
+        from lxml import html as parsed_html
+        actual_dynamic={}
+        for p,rel in zip(app.pages,app.paths):
+            saved=ROOT/"dynamic_outputs"/rel
+            parsed=parsed_html.fromstring(saved.read_bytes())
+            assert parsed.xpath("string(//h1)").strip()==p.heading
+            if p.url.endswith("/dynamic/index"):
+                assert "Second SPA lesson" in parsed.text_content() and "Disclosed guide" in parsed.text_content()
+            actual_dynamic[p.url]=str(rel)
+        assert any(e.get("event")=="dynamic_navigation_replayed" for e in app.diagnostics)
+        assert dynamic_forbidden_requests==0
+        record("dynamic_navigation_and_offline_capture",{"expected":5,"saved":len(app.done),"actual":actual_dynamic,"disclosure_replayed":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

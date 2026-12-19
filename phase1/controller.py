@@ -176,7 +176,6 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
             pages[resource.url]=resource
             diagnostic({"event":"network_resource_candidate","url":resource.url,"source":parent.url,"mime":resource.mime_type})
         elif current.kind in ("file","media") and not current.mime_type:
-            from dataclasses import replace
             # An actual HLS/DASH response is stronger evidence than a
             # provisional original-file DOM hint; keep explicit text-track
             # metadata while allowing the native adapter to assemble it.

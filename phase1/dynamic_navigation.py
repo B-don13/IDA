@@ -21,7 +21,7 @@ STATE=r"""() => {
   const nav=Boolean(e.closest('nav,aside,[role=navigation]'));
   const pagination=/^(?:load|show|view) more(?: (?:lessons|pages|items|resources|results|documents|courses|chapters|sections|articles|videos))?$/i.test(label);
   const disclosure=nav&&(/^(?:expand|show) all(?: (?:lessons|sections|chapters|items|resources))?$/i.test(label)||
-   e.tagName==='SUMMARY' && e.parentElement?.tagName==='DETAILS' && !e.parentElement.open ||
+   e.tagName==='SUMMARY' && e.parentElement?.tagName==='DETAILS' && !e.parentElement.open && !e.parentElement.querySelector('a[href]') ||
    e.getAttribute('aria-expanded')==='false'&&Boolean(e.getAttribute('aria-controls'))&&
    /^(?:expand|show) (?:lessons|sections|chapters|resources|contents|outline)$/i.test(label));
   if(pagination||disclosure)controls.push({index,label});

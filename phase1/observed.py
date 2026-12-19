@@ -74,6 +74,7 @@ def candidate(data,source):
                 kind="media" if mime in STREAM_TYPES else "file",
                 source_page=source.url,custom=dict(source.custom),site=source.site,
                 parent_title=source.title,parent_heading=source.heading,custom_status=dict(source.custom_status),
+                navigation_actions=list(source.navigation_actions),
                 mime_type=mime,observed_method="playwright_response",download_name=download_name)
     from .media_kind import caption_playlist,caption_language
     language=caption_language(url) if caption_playlist(row) else ""

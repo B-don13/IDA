@@ -18,7 +18,7 @@ from .readiness import wait_async
 from .identity import logical_url, hash_route
 from .dynamic_navigation import expand_async
 from scrapy.utils.request import fingerprint
-from .scope import inside, scope_pattern, course_alias_pattern
+from .scope import inside, scope_pattern, course_alias_pattern, access_problem
 from .curriculum import observed_course_aliases,observed_course_lesson_ids
 from scrapy.downloadermiddlewares.retry import get_retry_request
 
@@ -93,9 +93,11 @@ class ExistingBrowserMiddleware:
             # Reopen an explicit SPA route from its own URL, as capture does.
             if hash_route(request.url):await page.goto("about:blank")
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
+            if response is None:raise IgnoreRequest("No response")
+            problem=access_problem(request.url,page.url,response.status,await page.locator("input[type=password]").count()>0)
+            if problem:raise IgnoreRequest(problem)
             if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
-            if response is None:raise IgnoreRequest("No response")
             content=await wait_async(page,request.url)
             if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
@@ -154,7 +156,7 @@ class WebsiteSpider(CrawlSpider):
             else:link.url=logical_url(link.url)
         # Follow HTML pages only. Do not navigate download-labelled endpoints
         # that may redirect to attachments inside the owner's Chrome session.
-        return [link for link in links if link.url not in self.known
+        return [link for link in links if link.url not in self.known and link.url not in self.start_urls
                 and inside(link.url,self.scope,self.lecture_aliases)
                 and not excluded_action(link.url)
                 and not is_resource_link(link.url,link.text)]
