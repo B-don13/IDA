@@ -263,37 +263,42 @@ class App:
         height=min(660,self.root.winfo_screenheight()-92)
         dialog.geometry(f"{width}x{height}+{max(0,(self.root.winfo_screenwidth()-width)//2)}+{max(0,(self.root.winfo_screenheight()-height)//2-20)}")
         dialog.minsize(690,520)
-        frame=ttk.Frame(dialog,padding=18)
+        frame=ttk.Frame(dialog,padding=12)
         frame.pack(fill="both",expand=True)
-        ttk.Label(frame,text="Naming the acquired files",style="Heading.TLabel").pack(anchor="w",pady=(0,10))
-        ttk.Label(frame,wraplength=680,justify="left",text=(
-            "Leave both templates blank to use IDA's default page/lesson title and "
-            "section folders. Templates let you combine discovered metadata. "
-            "The result preview updates immediately after discovery without "
-            "revisiting the website. Saved files keep their existing receipt names."
-        )).pack(anchor="w",pady=(0,12))
+        # Reserve the persistent preview and controls before allocating space to
+        # the expanding field table. A packed table must never hide the output.
+        footer=ttk.Frame(frame);footer.pack(side="bottom",fill="x",pady=(6,0))
+        insert_bar=ttk.Frame(footer);insert_bar.pack(fill="x",pady=(0,5))
+        ttk.Button(insert_bar,name="close_preview",text="Close",command=dialog.destroy).pack(side="right")
+        preview=tk.StringVar()
+        preview_label=ttk.Label(footer);preview_label.pack(anchor="w")
+        preview_entry=ttk.Entry(footer,name="output_preview",textvariable=preview,state="readonly")
+        preview_entry.pack(fill="x",pady=(3,0))
+        preview_scroll=ttk.Scrollbar(footer,orient="horizontal",command=preview_entry.xview)
+        preview_scroll.pack(fill="x")
+        preview_entry.configure(xscrollcommand=preview_scroll.set)
+        ttk.Label(frame,text="Naming the acquired files",style="Heading.TLabel").pack(anchor="w",pady=(0,6))
+        ttk.Label(frame,wraplength=640,justify="left",text=(
+            "Leave templates blank for IDA's default names and section folders. "
+            "Edit templates to preview paths without rediscovery; saved files keep their names."
+        )).pack(anchor="w",pady=(0,8))
         ttk.Label(frame,text="File name pattern (extension added automatically):").pack(anchor="w")
         name=ttk.Entry(frame,textvariable=self.name_template)
         name.pack(fill="x",pady=(3,8))
         ttk.Label(frame,text="Folder pattern (use / between folders):").pack(anchor="w")
         folder=ttk.Entry(frame,textvariable=self.folder_template)
         folder.pack(fill="x",pady=(3,8))
-        example=ttk.Frame(frame);example.pack(fill="x",pady=(5,12))
+        example=ttk.Frame(frame);example.pack(fill="x",pady=(3,7))
         examples=[
             ttk.Button(example,text="Use {Heading}",command=lambda:self.name_template.set("{Heading}")),
             ttk.Button(example,text="Title – Heading",command=lambda:self.name_template.set("{Title} - {Heading}")),
             ttk.Button(example,text="Course / Section",command=lambda:self.folder_template.set("{Course}/{Section}")),
             ttk.Button(example,text="Restore defaults",command=lambda:(self.name_template.set(""),self.folder_template.set("")))]
         for button in examples:button.pack(side="left",padx=(0,7))
-        ttk.Label(frame,wraplength=680,justify="left",text=(
-            "Common fields: {Heading} = visible lesson heading; {Title} = browser "
-            "title; {Course} = discovered course; {Section} = chapter or section; "
-            "{Site} = website; {ResourceType} = HTML/file/media; {H1}, {H2}, "
-            "{H3}, {LinkText} and dates may be available. Empty metadata is "
-            "not invented. You can add CSS-extracted fields in Metadata rules, "
-            "but NEW source fields require rediscovery."
-        )).pack(anchor="w",pady=(0,10))
-        preview=tk.StringVar()
+        ttk.Label(frame,wraplength=640,justify="left",text=(
+            "Select a field below to insert its placeholder. Missing metadata stays empty. "
+            "New CSS-extracted fields in Metadata rules require rediscovery."
+        )).pack(anchor="w",pady=(0,6))
         sample=ttk.Combobox(frame,state="readonly",width=80)
         sample.pack(fill="x",pady=(0,8))
         sample_rows=[i for i in range(len(self.pages)) if i in self.selected] or list(range(len(self.pages)))
@@ -301,6 +306,7 @@ class App:
             sample.configure(values=[f"{resource_type(self.pages[i])}: {self.pages[i].heading or self.pages[i].title}" for i in sample_rows])
         else:sample.configure(values=["Illustrative example — no website discovered yet"])
         sample.current(0)
+        preview_label.configure(text="Actual output preview:" if sample_rows else "Illustrative output preview:")
         example_page=Page("https://example.com/course/lesson-2","Lesson 2 | Example Course","Variables",
                           "Section 1","Example Course",False,site="example.com",h1="Variables",
                           h2="Python Basics",h3="Practice",published="2026-01-01",modified="2026-02-01",
@@ -336,18 +342,14 @@ class App:
                     filename_template=self.name_template.get(),folder_template=self.folder_template.get())
                 preview.set(str(self.locked_paths.get(p.url,planned[i]) if sample_rows and self.locked_paths else planned[i]))
             except ValueError as error:preview.set(str(error))
+            preview_entry.xview_moveto(0)
         sample.bind("<<ComboboxSelected>>",update_preview)
         def insert_field(target):
             chosen=fields.selection()
             if chosen:target.insert("insert","{"+chosen[0]+"}")
-        insert_bar=ttk.Frame(frame);insert_bar.pack(fill="x",pady=(5,5))
         insert_buttons=[ttk.Button(insert_bar,text="Insert into file name",command=lambda:insert_field(name)),
                         ttk.Button(insert_bar,text="Insert into folder",command=lambda:insert_field(folder))]
         for button in insert_buttons:button.pack(side="left",padx=(0,6))
-        ttk.Label(frame,text="Actual output preview:" if sample_rows else "Illustrative output preview:").pack(anchor="w")
-        ttk.Label(frame,textvariable=preview,wraplength=740,justify="left").pack(anchor="w",pady=(3,10))
-        bar=ttk.Frame(frame);bar.pack(fill="x")
-        ttk.Button(bar,text="Close",command=dialog.destroy).pack(side="right")
         pending_update=None
         def refresh_preview():
             nonlocal pending_update

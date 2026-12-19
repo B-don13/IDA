@@ -278,11 +278,32 @@ try:
             for child in widget.winfo_children():
                 yield child
                 yield from descendants(child)
+        def assert_preview_visible(window):
+            output=next(w for w in descendants(window) if w.winfo_name()=="output_preview")
+            close=next(w for w in descendants(window) if w.winfo_name()=="close_preview")
+            table=next(w for w in descendants(window) if isinstance(w,ttk.Treeview))
+            # Widget creation alone did not catch the previous clipped live
+            # preview. Verify actual geometry at the supported minimum size.
+            for widget in (output,close,table):
+                assert widget.winfo_viewable() and widget.winfo_height()>12,widget
+                assert window.winfo_rooty()<=widget.winfo_rooty(),widget
+                assert widget.winfo_rooty()+widget.winfo_height()<=window.winfo_rooty()+window.winfo_height(),widget
+            assert table.winfo_height()>=45,table.winfo_height()
+            return output
         field_table=next(w for w in descendants(preview_window) if isinstance(w,ttk.Treeview))
         assert "Heading" in field_table.get_children() and "Course" in field_table.get_children()
         assert field_table.item("Heading","values")[2]=="Variables"
+        assert_preview_visible(preview_window)
+        preview_window.geometry("690x520");root.update()
+        example_output=assert_preview_visible(preview_window)
+        original_templates=(app.name_template.get(),app.folder_template.get())
+        app.name_template.set("{Heading} - {Site}");app.folder_template.set("{Course}/{Section}");root.update()
+        assert "Variables - example.com.html" in example_output.get(),example_output.get()
+        assert "Example Course" in example_output.get(),example_output.get()
+        app.name_template.set(original_templates[0]);app.folder_template.set(original_templates[1]);root.update()
         preview_window.destroy();root.update()
         record("pre_discovery_naming_examples",True)
+        record("visible_naming_preview_minimum_size",True)
         def pump(maxwait):
             until=time.monotonic()+maxwait
             while app.active and time.monotonic()<until:
@@ -673,13 +694,20 @@ try:
             from PIL import ImageGrab
             x,y=root.winfo_rootx(),root.winfo_rooty()
             ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"course_inventory.png")
-            app.show_template_help();root.update()
-            window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        except Exception as exc:record("course_screenshot_unavailable",str(exc))
+        app.show_template_help();root.update()
+        window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        actual_output=assert_preview_visible(window)
+        assert "Example Curriculum" in actual_output.get(),actual_output.get()
+        assert "127.0.0.1.html" in actual_output.get(),actual_output.get()
+        record("actual_naming_preview_visible",True)
+        try:
+            from PIL import ImageGrab
             window.lift();root.update();time.sleep(.3);root.update()
             x,y=window.winfo_rootx(),window.winfo_rooty()
             ImageGrab.grab(bbox=(x,y,x+window.winfo_width(),y+window.winfo_height())).save(ROOT/"naming_preview.png")
-            window.destroy()
-        except Exception as exc:record("course_screenshot_unavailable",str(exc))
+        except Exception as exc:record("naming_screenshot_unavailable",str(exc))
+        finally:window.destroy();root.update()
         record("expanded_inventory",{"table_height":app.tree.winfo_height(),"settings_toggle":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
