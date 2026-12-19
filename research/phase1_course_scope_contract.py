@@ -30,3 +30,29 @@ assert visible_indexes(pages,paths,set(),type_filter="Web page, Document",sort_f
 assert visible_indexes(pages,paths,set(),type_filter="None")==[]
 assert visible_indexes(pages,paths,{0},type_filter="Web page, Document",selected_only=True)==[0]
 print("PASS: shared course scope, explicit scopes, limit classification, natural sort, multi-type selection")
+
+from phase1.curriculum import observed_course_aliases
+markup='''<html><title>Course</title><div class="slim-section"><div class="lectures">
+<a href="/courses/curriculum-slug/lectures/10">Lesson A</a>
+<a href="/courses/curriculum-slug/lectures/11">Lesson B</a>
+</div></div><a href="/courses/unrelated-slug/lectures/12">Recommended</a></html>'''
+aliases=observed_course_aliases(markup,landing,scope)
+assert len(aliases)==2
+assert inside(host+"/courses/curriculum-slug/lectures/10",scope,aliases)
+assert not inside(host+"/courses/curriculum-slug/lectures/12",scope,aliases)
+assert not inside(host+"/courses/unrelated-slug/lectures/12",scope,aliases)
+assert not inside("https://another.site/courses/curriculum-slug/lectures/10",scope,aliases)
+assert not observed_course_aliases(markup,host+"/courses/enrolled/999",scope)
+assert not observed_course_aliases(markup.replace("curriculum-slug/lectures/11","unrelated-slug/lectures/11"),landing,scope)
+assert not observed_course_aliases('<a href="/courses/curriculum-slug/lectures/10">Other</a>',landing,scope)
+print("PASS: exact observed course slug curriculum aliases, ambiguity rejection, no unrelated recommendation expansion")
+
+from phase1.metadata import plan_paths
+from phase1.media_kind import unsupported_media_reason
+caption=Page(host+"/media/textstream_eng=1000.m3u8","Caption","Caption","","",False,kind="media",mime_type="application/x-mpegurl")
+video=Page(host+"/media/master.m3u8","Stream","Stream","","",False,kind="media",mime_type="application/x-mpegurl")
+vtt=Page(host+"/captions/en.vtt","Caption","Caption","","",False,kind="file",mime_type="text/vtt")
+assert unsupported_media_reason(caption)
+assert not unsupported_media_reason(video) and not unsupported_media_reason(vtt)
+assert [p.suffix for p in plan_paths([caption,video,vtt])]==[".m3u8",".mp4",".vtt"]
+print("PASS: text-labelled HLS playlist no longer has a misleading movie output; VTT and regular stream remain eligible")

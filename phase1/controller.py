@@ -13,6 +13,7 @@ from .receipt import Receipt
 from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
+from .media_kind import unsupported_media_reason
 from .streaming import stream_original
 import requests
 BRIDGE_ID="glicpbcdbgkdakcpgbakddnhojlhbjen"
@@ -30,13 +31,14 @@ def browser_endpoint():
 
 from .scope import default_scope, inside
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False):
-    if not inside(start,scope):raise ValueError("Starting page must be within scope")
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False,lecture_aliases=None):
+    lecture_aliases=set(lecture_aliases or ())
+    if not inside(start,scope,lecture_aliases):raise ValueError("Starting page must be within scope")
     if not (1 <= int(max_pages) <= 100000):raise ValueError("Maximum pages must be between 1 and 100,000")
     if not (0 <= int(max_depth) <= 500):raise ValueError("Depth must be between 0 and 500 (0 = unlimited)")
     exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
     if seeds is not None:
-        if not seeds or any(not inside(url,scope) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
+        if not seeds or any(not inside(url,scope,lecture_aliases) for url in seeds):raise ValueError("Retry addresses must be nonempty and inside the current scope")
     if getattr(sys,"frozen",False):
         native_worker=Path(sys.executable).with_name("IDA-Worker.exe")
         if not native_worker.is_file():raise RuntimeError("Bundled IDA-Worker.exe not found beside IDA.exe.")
@@ -48,6 +50,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     pages={};issues=[];done=False;diagnostics=[];pending=[];resolved=set();started=time.monotonic()
     observed=[];sources={}
     with tempfile.TemporaryDirectory(prefix="ida-discovery-") as workdir:
+        if lecture_aliases:
+            alias_file=Path(workdir)/"authorized-curriculum-aliases.json"
+            alias_file.write_text(json.dumps(sorted(lecture_aliases)),encoding="utf-8")
+            args.extend(["--lecture-aliases",str(alias_file)])
         if seeds is not None:
             seed_file=Path(workdir)/"retry-seeds.json";seed_file.write_text(json.dumps(seeds),encoding="utf-8")
             args.extend(["--seed-file",str(seed_file)])
@@ -85,7 +91,7 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         r=json.loads(data)
                         p=extract(r["html"],r["url"],selectors)
                         d=html.fromstring(r["html"])
-                        if not inside(p.url,scope) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
+                        if not inside(p.url,scope,lecture_aliases) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                             raise ValueError("Unavailable or unsuitable rendered page")
                         if lesson_route(r["url"]) and not p.wgu:
                             pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title});continue
@@ -108,6 +114,10 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                                 pages[resource.url]=resource
                                 diagnostic({"event":"resource_candidate","url":resource.url,"source":p.url,"kind":resource.kind})
                         progress(f"Discovered {len(pages)} unique resources/pages")
+                    elif prefix=="IDA_CURRICULUM":
+                        curriculum=json.loads(data)
+                        lecture_aliases.update(curriculum.get("aliases",[]))
+                        diagnostic({"event":"curriculum_scope",**curriculum})
                     elif prefix=="IDA_RESOURCE":observed.append(json.loads(data))
                     elif prefix=="IDA_ISSUE":pending.append(json.loads(data))
                     elif prefix in ("IDA_ATTEMPT","IDA_RETRY"):
@@ -213,6 +223,8 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                 dest=folder.joinpath(*rel.parts)
                 capture_started=time.monotonic()
                 try:
+                    if (reason:=unsupported_media_reason(p)):
+                        raise ValueError(reason)
                     if dest.exists():
                         if output_receipt.matches(rel,p):
                             results[i]=(True,str(dest));progress(i,"Already saved (verified receipt)")

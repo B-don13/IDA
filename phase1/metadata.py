@@ -131,7 +131,9 @@ def render_template(page,template):
     return re.sub(r"\{([A-Za-z][A-Za-z0-9]*)\}",field,template)
 
 def output_extension(page):
-    if page.kind=="media":return ".mp4"
+    if page.kind=="media":
+        from .media_kind import unsupported_media_reason
+        return ".m3u8" if unsupported_media_reason(page) else ".mp4"
     if page.kind=="file":
         filename_ext=PurePosixPath(page.download_name.replace("\\","/")).suffix.lower()
         if re.fullmatch(r"\.[a-z0-9]{1,10}",filename_ext):return filename_ext
@@ -180,3 +182,4 @@ def plan_paths(pages, *, section_folders=True, use_heading=True,filename_templat
             path=base.with_name(base.stem+f" ({n})"+base.suffix);n+=1
         used.add(path.as_posix().casefold());result.append(path)
     return result
+

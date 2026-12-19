@@ -39,10 +39,12 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/courses/enrolled/417695":
             if "fixture_session=authorized" not in self.headers.get("Cookie",""):
                 return self.send(302,"",headers=(("Location","/signin"),))
-            links='<a href="/courses/417696/lectures/1">Another course</a>'
-            links+=''.join(f'<a href="/courses/417695/lectures/{i}">Lesson {i}</a>' for i in range(1,7))
-            return self.send(200,'<html><title>Example Curriculum</title><h1>Example Curriculum</h1>'+links+'</html>')
-        if p.startswith("/courses/417696/"):
+            links='<a href="/courses/417696/lectures/1">Another course</a><a href="/courses/foreign-course/lectures/55">Recommendation</a>'
+            outline=''.join(f'<a href="/courses/example-curriculum/lectures/{i}">Lesson {i}</a>' for i in range(1,7))
+            return self.send(200,'<html><title>Example Curriculum</title><h1>Example Curriculum</h1>'+links+'<div class="slim-section"><div class="lectures">'+outline+'</div></div></html>')
+        if p.startswith("/courses/example-curriculum/lectures/"):
+            return self.send(302,"",headers=(("Location","/courses/417695/lectures/"+p.rsplit("/",1)[1]),))
+        if p.startswith(("/courses/417696/","/courses/foreign-course/")):
             global foreign_course_requests
             foreign_course_requests+=1
             return self.send(200,"<title>Other course</title><h1>Other course</h1>")
@@ -534,6 +536,7 @@ try:
         assert failed==0 and deferred>0 and len(app.pages)<7
         assert foreign_course_requests==0
         assert app.report_data()["discovered_with"]["scope"]==origin+"/courses/417695/"
+        assert len(app.lecture_aliases)==6
         capped=app.report_data()["discovered_with"]["max_pages"]
         app.max_pages.set("100");root.update()
         assert app.report_data()["discovered_with"]["max_pages"]==capped
@@ -553,7 +556,7 @@ try:
         assert all("Example Curriculum" in str(path) for path in app.paths)
         record("course_scope_and_cap",{"expected":7,"observed":len(app.pages),
             "foreign_course_requests":foreign_course_requests,"page_cap_deferred":deferred,
-            "cached_naming":True,"actual_run_settings":True})
+            "curriculum_aliases":len(app.lecture_aliases),"cached_naming":True,"actual_run_settings":True})
         try:
             from PIL import ImageGrab
             root.update_idletasks()

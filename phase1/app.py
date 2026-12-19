@@ -12,13 +12,14 @@ from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
 from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key
+from .media_kind import unsupported_media_reason
 
 class App:
     def __init__(self,root):
         self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1380,root.winfo_screenwidth()-60)}x{min(780,root.winfo_screenheight()-125)}+20+20");root.minsize(950,560)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
-        self.inventory_key=None;self.discovered_input_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
+        self.inventory_key=None;self.discovered_input_key=None;self.lecture_aliases=set();self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
@@ -225,7 +226,7 @@ class App:
             "page URLs IDA is allowed to follow while discovering.\n\n"
             "Leave Scope blank for automatic scope. Recognized course and textbook "
             "addresses are limited to that course, including enrolled landing pages "
-            "and lesson addresses. Other sites default to the entire host.\n\n"
+            "and lesson addresses, including alternate lesson routes proven by the curriculum. Other sites default to the entire host.\n\n"
             "Enter the website root (https://example.com/) to discover the whole site, "
             "or a specific folder address (https://example.com/guides/) to limit "
             "discovery to that section. Course identification is based on recognized "
@@ -397,7 +398,8 @@ class App:
         return (url,scope,self.max_pages.get().strip(),self.max_depth.get().strip(),self.exclude_terms.get().strip(),self.include_images.get())
     def inputs_changed(self,*args):
         resolved=self.input_key()[1]
-        self.scope_display.set(("Effective scope: "+resolved) if resolved else "Enter a website address to calculate automatic scope.")
+        suffix=f"  •  {len(self.lecture_aliases)} curriculum lesson routes" if self.discovered_input_key==self.input_key() and self.lecture_aliases else ""
+        self.scope_display.set(("Effective scope: "+resolved+suffix) if resolved else "Enter a website address to calculate automatic scope.")
         if self.pages:
             if self.inventory_key!=self.input_key():self.status.set("Address, scope or crawl limits changed. Discover again before acquisition.")
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
@@ -414,11 +416,11 @@ class App:
                 Path(p).write_text(data,encoding="utf-8")
             except OSError as e:messagebox.showerror("Report",str(e))
     def save_session(self):
-        if not self.pages or not self.inventory_key or self.inventory_key!=self.input_key():return
+        if (not self.pages and not self.discovery_issues) or not self.inventory_key or self.inventory_key!=self.input_key():return
         folder=self.destination.get().strip()
         if not folder:return
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
-              "scope_resolved":self.inventory_key[1],"name_mode":self.name_mode.get(),
+              "scope_resolved":self.inventory_key[1],"lecture_aliases":sorted(self.lecture_aliases),"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
               "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,
               "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
@@ -454,6 +456,7 @@ class App:
         self.include_images.set(bool(data.get("include_images",False)))
         self.inventory_key=self.input_key()
         self.discovered_input_key=self.inventory_key
+        self.lecture_aliases=set(data.get("lecture_aliases",[]))
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
         self.done={i for i,(p,rel,sel,done) in enumerate(rows) if done}
@@ -469,14 +472,14 @@ class App:
     def select(self,yes):
         if self.active:return
         # Select only the displayed filtered rows, never invisible resources.
-        self.selected=set(self.visible_rows) if yes else set()
+        self.selected={i for i in self.visible_rows if not unsupported_media_reason(self.pages[i])} if yes else set()
         self.refresh()
         self.status.set(f"Selected {len(self.selected)} of {len(self.pages)} discovered resources.")
     def select_group(self):
         if self.active:return
         folder=self.group.get()
         if not folder:return
-        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder}
+        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder and not unsupported_media_reason(self.pages[i])}
         self.search_text.set("")
         self.type_filter.set("All types")
         self.selected_only.set(False)
@@ -578,6 +581,8 @@ class App:
         i=self.tree.identify_row(e.y)
         if i and self.tree.identify_column(e.x)=="#1":
             index=int(i)
+            if (reason:=unsupported_media_reason(self.pages[index])):
+                self.status.set(reason);return
             if index in self.selected:self.selected.remove(index)
             else:self.selected.add(index)
             self.refresh()
@@ -595,6 +600,11 @@ class App:
             self.status.set(naming_error+"; rediscover after configuring the metadata field.")
             planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
+        for i,p in enumerate(self.pages):
+            if i not in self.done and (reason:=unsupported_media_reason(p)):
+                self.selected.discard(i)
+                self.row_status[i]=reason
+                self.paths[i]=planned[i]  # Correct misleading historical MP4 previews for unacquired text manifests.
         if hasattr(self,"group_box"):
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
             self.group_box.configure(values=groups)
@@ -658,17 +668,19 @@ class App:
             seeds=self.failure_seeds()
             if not seeds:self.status.set("No unresolved discovery addresses to retry.");return
             known=[p.url for p in self.pages]
+            known.extend(e["requested_url"] for e in self.diagnostics if e.get("event")=="accepted_request" and e.get("requested_url"))
+            aliases=set(self.lecture_aliases)
             self.status.set(f"Retrying {len(seeds)} discovery addresses using Scrapy…")
             def work():
                 accepted=set()
                 def record(d):
                     if d.get("event")=="accepted_request":accepted.add(logical_url(d["requested_url"]))
                     self.events.put(("diagnostic",d))
-                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
+                pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=record,seeds=seeds,known=known,selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images,lecture_aliases=aliases)
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key;self.lecture_aliases=set()
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
             self.events.put(("discovered",pages,issues))
@@ -707,7 +719,7 @@ class App:
         if self.active or self.inventory_key!=self.input_key():return
         try:ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
+        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and not unsupported_media_reason(self.pages[i]) and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
         if not ids:return
         try:
             plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get())
@@ -742,6 +754,8 @@ class App:
                     failed,deferred=issue_counts(e[2])
                     detail=(f"; {failed} failures" if failed else "")+(f"; {deferred} deferred" if deferred else "")
                     self.status.set(f"{len(self.pages)} resources found"+detail+(". Stopped." if self.stop_event.is_set() else ". Review and select resources."))
+                    if self.lecture_aliases:
+                        self.scope_display.set(f"Effective scope: {self.inventory_key[1]}  •  {len(self.lecture_aliases)} curriculum lesson routes")
                     self.refresh();self.save_session()
                 elif kind=="discovery_retried":self.apply_recovery(e[1],e[2],e[3])
                 elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
@@ -752,7 +766,9 @@ class App:
                     self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
                     self.save_session()
                 elif kind=="metadata_picked":self.apply_picked_field(e[1])
-                elif kind=="diagnostic":self.diagnostics.append(e[1])
+                elif kind=="diagnostic":
+                    self.diagnostics.append(e[1])
+                    if e[1].get("event")=="curriculum_scope":self.lecture_aliases.update(e[1].get("aliases",[]))
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()
         except queue.Empty:pass

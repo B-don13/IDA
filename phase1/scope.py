@@ -36,5 +36,31 @@ def scope_pattern(scope):
     base = s.path.rstrip("/")
     return rf"^{origin}{re.escape(base)}(?:/|[?#]|$)"
 
-def inside(url, scope):
-    return bool(re.match(scope_pattern(scope), url))
+def inside(url, scope, aliases=()):
+    if re.match(scope_pattern(scope), url):return True
+    if not numeric_course_id(scope):return False
+    s=urlsplit(scope);u=urlsplit(url)
+    if (s.scheme,s.netloc)!=(u.scheme,u.netloc):return False
+    key=lesson_alias_key(url)
+    if key is None:return False
+    if url in aliases:return True
+    return any(lesson_alias_key(candidate)==key for candidate in aliases)
+
+def numeric_course_id(scope):
+    match=_COURSE_ROOT.fullmatch(urlsplit(scope).path)
+    return match[1] if match else None
+
+# Only exact, independently observed lesson routes can expand numeric scope.
+_SLUG_LECTURE=re.compile(r"/courses/([a-zA-Z0-9][a-zA-Z0-9_-]*)/lectures/(\d+)/?$")
+
+def lesson_alias_key(url):
+    s=urlsplit(url)
+    match=_SLUG_LECTURE.fullmatch(s.path)
+    if not match:return None
+    return (s.scheme,s.netloc,s.path.rstrip("/"))
+
+def course_alias_pattern(scope):
+    s=urlsplit(scope)
+    if not numeric_course_id(scope):return None
+    return (r"^"+re.escape(f"{s.scheme}://{s.netloc}")+
+            r"/courses/[a-zA-Z0-9][a-zA-Z0-9_-]*/lectures/\d+(?:/|[?#]|$)")

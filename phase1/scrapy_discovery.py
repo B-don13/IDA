@@ -16,7 +16,8 @@ from .link_policy import is_resource_link, excluded_action
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
 from .identity import logical_url
-from .scope import inside, scope_pattern
+from .scope import inside, scope_pattern, course_alias_pattern
+from .curriculum import observed_course_aliases
 from scrapy.downloadermiddlewares.retry import get_retry_request
 
 class ExistingBrowserMiddleware:
@@ -32,6 +33,7 @@ class ExistingBrowserMiddleware:
     def process_request(self,request,spider):
         if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
         self.include_images=spider.include_images
+        self.lecture_aliases=set(spider.lecture_aliases)
         return deferToThread(self.render,request)
     def process_exception(self,request,exception,spider):
         if spider.stop_requested.is_set() or isinstance(exception,IgnoreRequest):return None
@@ -80,11 +82,11 @@ class ExistingBrowserMiddleware:
         page.on("response",on_response)
         try:
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
-            if not inside(page.url,self.scope):
+            if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
             if response is None:raise IgnoreRequest("No response")
             content=await wait_async(page,request.url)
-            if not inside(page.url,self.scope):
+            if not inside(page.url,self.scope,self.lecture_aliases):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
             accepted_source=logical_url(page.url)
             matching_assets={v["url"]:v for v in observed
@@ -112,32 +114,43 @@ class ExistingBrowserMiddleware:
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
-    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,include_images=False,*args,**kwargs):
+    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,include_images=False,lecture_aliases=None,*args,**kwargs):
         self.start_urls=[logical_url(url) for url in (seeds or [start])]
         self.known=set(logical_url(url) for url in (known or []))
         self.stop_requested=stop_requested or threading.Event()
         self.include_images=bool(include_images)
+        self.scope=scope
+        self.lecture_aliases=set(lecture_aliases or ())
         # Native Scrapy LinkExtractor deny expressions for owner-supplied literal terms.
         self.exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
-        self.rules=(Rule(LinkExtractor(allow=(scope_pattern(scope),),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
+        allowed=[scope_pattern(scope)]
+        alias_pattern=course_alias_pattern(scope)
+        if alias_pattern:allowed.append(alias_pattern)
+        self.rules=(Rule(LinkExtractor(allow=tuple(allowed),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
         super().__init__(*args,**kwargs)
     def normalize_links(self,links):
         for link in links:link.url=logical_url(link.url)
         # Follow HTML pages only. Do not navigate download-labelled endpoints
         # that may redirect to attachments inside the owner's Chrome session.
         return [link for link in links if link.url not in self.known
+                and inside(link.url,self.scope,self.lecture_aliases)
                 and not excluded_action(link.url)
                 and not is_resource_link(link.url,link.text)]
     def parse_start_url(self,response,**kwargs):
         return self.page_record(response)
     def page_record(self,response):
         if self.stop_requested.is_set():raise CloseSpider("ida_stopped")
+        aliases=observed_course_aliases(response.text,response.url,self.scope,self.lecture_aliases)
+        new=aliases-self.lecture_aliases
+        if new:
+            self.lecture_aliases.update(new)
+            print("IDA_CURRICULUM "+json.dumps({"url":response.url,"aliases":sorted(new)}),flush=True)
         yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text}
     def page_error(self,failure):
         print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");p.add_argument("--exclude-file");p.add_argument("--include-images",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");p.add_argument("--exclude-file");p.add_argument("--include-images",action="store_true");p.add_argument("--lecture-aliases");args=p.parse_args()
     # Each invocation uses a fresh Scrapy process and native queue.
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
@@ -177,7 +190,8 @@ def main():
     seeds=json.loads(open(args.seed_file,encoding="utf-8").read()) if args.seed_file else None
     known=json.loads(open(args.known_file,encoding="utf-8").read()) if args.known_file else None
     excluded=json.loads(open(args.exclude_file,encoding="utf-8").read()) if args.exclude_file else None
-    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images)
+    aliases=json.loads(open(args.lecture_aliases,encoding="utf-8").read()) if args.lecture_aliases else None
+    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images,lecture_aliases=aliases)
     process.start()
 if __name__=="__main__":main()
 
