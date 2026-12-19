@@ -4,6 +4,7 @@ UI row indexes always refer back to the original in-memory inventory; sorting
 and filtering must not alter source identity, receipt indexes, or saved paths.
 """
 from pathlib import PurePosixPath
+import re
 from urllib.parse import urlsplit
 
 FILTER_TYPES=("All types","Web page","Video","Stream","Subtitles","Document","Audio","Image","Archive","Other file")
@@ -41,16 +42,21 @@ def resource_type(page):
         return "Archive"
     return "Other file"
 
+def natural_key(value):
+    return tuple((1,int(part)) if part.isdigit() else (0,part.casefold())
+                 for part in re.split(r"(\d+)",str(value)))
+
 def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
                     selected_only=False,group=None,sort_field="",descending=False,
                     statuses=None):
     """Stable indexes for the displayed projection, independent of acquisition."""
     phrase=" ".join(str(search or "").casefold().split())
     statuses=statuses or {}
+    accepted_types=set(type_filter.split(", ")) if isinstance(type_filter,str) else set(type_filter)
     ids=[]
     for i,(p,path) in enumerate(zip(pages,paths)):
         kind=resource_type(p)
-        if type_filter!="All types" and kind!=type_filter:continue
+        if "All types" not in accepted_types and kind not in accepted_types:continue
         if selected_only and i not in selected:continue
         if group and str(path.parent)!=group:continue
         if phrase:
@@ -68,5 +74,6 @@ def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
                 "path":lambda:str(path).casefold(),
                 "status":lambda:statuses.get(i,"Ready").casefold(),
             }.get(sort_field,lambda:"")()
-        ids.sort(key=lambda i:(key(i),i),reverse=descending)
+        ids.sort(key=lambda i:natural_key(key(i)),reverse=descending)
     return ids
+

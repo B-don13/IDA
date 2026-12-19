@@ -11,14 +11,14 @@ from .metadata import plan_paths, render_template
 from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
-from .inventory_view import FILTER_TYPES,resource_type,visible_indexes
+from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key
 
 class App:
     def __init__(self,root):
         self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1380,root.winfo_screenwidth()-60)}x{min(780,root.winfo_screenheight()-125)}+20+20");root.minsize(950,560)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
-        self.inventory_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
+        self.inventory_key=None;self.discovered_input_key=None;self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
@@ -53,6 +53,8 @@ class App:
         self.scope_entry=ttk.Entry(form,textvariable=self.scope);self.scope_entry.grid(row=1,column=1,sticky="ew",padx=8)
         self.auto_btn=ttk.Button(form,text="Automatic scope",command=lambda:self.scope.set(""));self.auto_btn.grid(row=1,column=2,sticky="ew")
         ttk.Button(form,text="Scope help",command=self.show_scope_help).grid(row=1,column=3,sticky="ew",padx=(4,0))
+        self.scope_display=tk.StringVar(value="Automatic scope is calculated from the starting address.")
+        ttk.Label(form,textvariable=self.scope_display,wraplength=680).grid(row=5,column=1,columnspan=3,sticky="w",padx=8,pady=(2,0))
         ttk.Label(form,text="Save to folder").grid(row=2,column=0,sticky="w",pady=4)
         self.dest_entry=ttk.Entry(form,textvariable=self.destination);self.dest_entry.grid(row=2,column=1,sticky="ew",padx=8)
         self.browse_btn=ttk.Button(form,text="Browse…",command=self.choose_dir);self.browse_btn.grid(row=2,column=2,sticky="ew")
@@ -104,6 +106,7 @@ class App:
                                    state="readonly",width=13)
         self.type_box.pack(side="left",padx=(6,8))
         self.type_box.bind("<<ComboboxSelected>>",lambda e:self.refresh())
+        ttk.Button(filters,text="Choose types…",command=self.choose_types).pack(side="left",padx=(0,4))
         ttk.Checkbutton(filters,text="Selected only",variable=self.selected_only,
                         command=self.refresh).pack(side="left",padx=4)
         ttk.Checkbutton(filters,text="Group only",variable=self.group_only,
@@ -136,7 +139,11 @@ class App:
         self.name_template.trace_add("write",self.naming_changed);self.folder_template.trace_add("write",self.naming_changed)
         self.search_text.trace_add("write",lambda *_:self.refresh())
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
-        self.root.after(100,self.poll);self.refresh()
+        self.poll_id=self.root.after(100,self.poll);self.root.bind("<Destroy>",self.cancel_poll,add="+");self.refresh()
+    def cancel_poll(self,event):
+        if event.widget is self.root:
+            try:self.root.after_cancel(self.poll_id)
+            except tk.TclError:pass
     def naming_changed(self,*args):
         # Recovery preserves old names by default, but nothing saved should
         # prevent a deliberate owner change to filename/folder rules.
@@ -216,24 +223,24 @@ class App:
             "What does discovery scope mean?",
             "The starting website address is where IDA begins. Scope limits which "
             "page URLs IDA is allowed to follow while discovering.\n\n"
-            "Leaving Scope blank uses the entire host (for example, "
-            "https://members.example.com/). This can follow links into unrelated "
-            "courses on the same website.\n\n"
-            "Entering a specific URL prefix limits traversal to addresses "
-            "beginning with that prefix. Be careful: a course may have a "
-            "landing-page address different from its lesson addresses, so a "
-            "strict course URL prefix can accidentally exclude its lessons.\n\n"
-            "The maximum pages/depth and exclusion settings are under Crawl limits. "
-            "Course-aware selection using the discovered curriculum is a separate "
-            "planned improvement. Changing Scope requires rediscovery; changing "
-            "filename and folder templates does not.",
+            "Leave Scope blank for automatic scope. Recognized course and textbook "
+            "addresses are limited to that course, including enrolled landing pages "
+            "and lesson addresses. Other sites default to the entire host.\n\n"
+            "Enter the website root (https://example.com/) to discover the whole site, "
+            "or a specific folder address (https://example.com/guides/) to limit "
+            "discovery to that section. Course identification is based on recognized "
+            "URL layouts; other sites may need a manual scope.\n\n"
+            "The maximum pages/depth and exclusions are under Crawl limits. Changing "
+            "discovery scope requires discovery; changing type, search, group, "
+            "selection, filename or folder templates works on the existing inventory.",
             parent=self.root)
 
     def show_template_help(self):
         dialog=tk.Toplevel(self.root)
         dialog.title("File names and folders — examples and live preview")
         dialog.transient(self.root)
-        dialog.geometry("730x440")
+        dialog.geometry("810x650")
+        dialog.minsize(690,560)
         frame=ttk.Frame(dialog,padding=18)
         frame.pack(fill="both",expand=True)
         ttk.Label(frame,text="Naming the acquired files",style="Heading.TLabel").pack(anchor="w",pady=(0,10))
@@ -250,11 +257,12 @@ class App:
         folder=ttk.Entry(frame,textvariable=self.folder_template)
         folder.pack(fill="x",pady=(3,8))
         example=ttk.Frame(frame);example.pack(fill="x",pady=(5,12))
-        ttk.Button(example,text="Use {Heading}",command=lambda:self.name_template.set("{Heading}")).pack(side="left",padx=(0,7))
-        ttk.Button(example,text="Use {Title} - {Heading}",
-                   command=lambda:self.name_template.set("{Title} - {Heading}")).pack(side="left",padx=7)
-        ttk.Button(example,text="Use {Course}/{Section} folders",
-                   command=lambda:self.folder_template.set("{Course}/{Section}")).pack(side="left",padx=7)
+        examples=[
+            ttk.Button(example,text="Use {Heading}",command=lambda:self.name_template.set("{Heading}")),
+            ttk.Button(example,text="Title – Heading",command=lambda:self.name_template.set("{Title} - {Heading}")),
+            ttk.Button(example,text="Course / Section",command=lambda:self.folder_template.set("{Course}/{Section}")),
+            ttk.Button(example,text="Restore defaults",command=lambda:(self.name_template.set(""),self.folder_template.set("")))]
+        for button in examples:button.pack(side="left",padx=(0,7))
         ttk.Label(frame,wraplength=680,justify="left",text=(
             "Common fields: {Heading} = visible lesson heading; {Title} = browser "
             "title; {Course} = discovered course; {Section} = chapter or section; "
@@ -264,25 +272,67 @@ class App:
             "but NEW source fields require rediscovery."
         )).pack(anchor="w",pady=(0,10))
         preview=tk.StringVar()
-        def update_preview():
-            if not self.pages:
+        sample=ttk.Combobox(frame,state="readonly",width=80)
+        sample.pack(fill="x",pady=(0,8))
+        sample_rows=[i for i in range(len(self.pages)) if i in self.selected] or list(range(len(self.pages)))
+        if sample_rows:
+            sample.configure(values=[f"{resource_type(self.pages[i])}: {self.pages[i].heading or self.pages[i].title}" for i in sample_rows])
+            sample.current(0)
+        fields=ttk.Treeview(frame,columns=("field","value"),show="headings",height=6)
+        fields.heading("field",text="Available field")
+        fields.heading("value",text="Value for the selected sample")
+        fields.column("field",width=180,stretch=False)
+        fields.column("value",width=540)
+        fields.pack(fill="both",expand=True)
+        def update_preview(*_):
+            fields.delete(*fields.get_children())
+            if not sample_rows:
                 preview.set("Preview appears here after discovery. No download required.")
                 return
-            self.refresh()
-            i=next((i for i,p in enumerate(self.pages) if i in self.selected),None)
-            if i is None:i=next((i for i,p in enumerate(self.pages) if p.kind=="html"),0)
-            preview.set(str(self.paths[i]) if i<len(self.paths) else "No resources")
-        ttk.Label(frame,text="Current output preview:").pack(anchor="w")
-        ttk.Label(frame,textvariable=preview,wraplength=680,justify="left").pack(anchor="w",pady=(3,10))
+            position=max(0,sample.current())
+            i=sample_rows[position]
+            p=self.pages[i]
+            keys=("Heading","Title","Course","Section","Site","ResourceType","H1","H2","H3",
+                  "LinkText","PublishedDate","ModifiedDate","AcquisitionDate","SourcePage",*p.custom)
+            for key in keys:
+                value=render_template(p,"{"+key+"}")
+                fields.insert("","end",iid=key,values=("{"+key+"}",value or "(not found on this resource)"))
+            try:
+                planned=plan_paths(self.pages,section_folders=self.section_folders.get(),
+                    use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),
+                    folder_template=self.folder_template.get())
+                preview.set(str(self.locked_paths.get(p.url,planned[i]) if self.locked_paths else planned[i]))
+            except ValueError as error:preview.set(str(error))
+        sample.bind("<<ComboboxSelected>>",update_preview)
+        def insert_field(target):
+            chosen=fields.selection()
+            if chosen:target.insert("insert","{"+chosen[0]+"}")
+        insert_bar=ttk.Frame(frame);insert_bar.pack(fill="x",pady=(5,5))
+        insert_buttons=[ttk.Button(insert_bar,text="Insert into file name",command=lambda:insert_field(name)),
+                        ttk.Button(insert_bar,text="Insert into folder",command=lambda:insert_field(folder))]
+        for button in insert_buttons:button.pack(side="left",padx=(0,6))
+        ttk.Label(frame,text="Actual output preview:").pack(anchor="w")
+        ttk.Label(frame,textvariable=preview,wraplength=740,justify="left").pack(anchor="w",pady=(3,10))
         bar=ttk.Frame(frame);bar.pack(fill="x")
-        ttk.Button(bar,text="Refresh preview",command=update_preview).pack(side="left")
         ttk.Button(bar,text="Close",command=dialog.destroy).pack(side="right")
-        if self.done:
-            name.state(["disabled"]);folder.state(["disabled"])
-            preview.set("Previously saved file names are locked by their receipts. "
-                        "Choose new naming settings before acquisition in a fresh inventory.")
-        else:
+        pending_update=None
+        def refresh_preview():
+            nonlocal pending_update
+            pending_update=None
             update_preview()
+        def schedule_preview(*_):
+            nonlocal pending_update
+            if pending_update is None:pending_update=dialog.after_idle(refresh_preview)
+        traces=[(v,v.trace_add("write",schedule_preview)) for v in (self.name_template,self.folder_template)]
+        def clean_traces(event):
+            if event.widget is dialog:
+                if pending_update is not None:dialog.after_cancel(pending_update)
+                for var,trace in traces:var.trace_remove("write",trace)
+        dialog.bind("<Destroy>",clean_traces,add="+")
+        if self.done or self.active:
+            name.state(["disabled"]);folder.state(["disabled"])
+            for button in examples+insert_buttons:button.state(["disabled"])
+        update_preview()
         dialog.grab_set()
         dialog.focus_set()
 
@@ -346,12 +396,16 @@ class App:
         except ValueError:scope=""
         return (url,scope,self.max_pages.get().strip(),self.max_depth.get().strip(),self.exclude_terms.get().strip(),self.include_images.get())
     def inputs_changed(self,*args):
+        resolved=self.input_key()[1]
+        self.scope_display.set(("Effective scope: "+resolved) if resolved else "Enter a website address to calculate automatic scope.")
         if self.pages:
             if self.inventory_key!=self.input_key():self.status.set("Address, scope or crawl limits changed. Discover again before acquisition.")
             else:self.status.set(f"{len(self.pages)} pages found; {len(self.done)} saved. Review and select pages.")
             self.refresh()
     def report_data(self):
-        return {"version":__version__,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
+        discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
+        return {"version":__version__,"discovered_with":discovered_with,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -360,7 +414,7 @@ class App:
                 Path(p).write_text(data,encoding="utf-8")
             except OSError as e:messagebox.showerror("Report",str(e))
     def save_session(self):
-        if not self.pages or not self.inventory_key:return
+        if not self.pages or not self.inventory_key or self.inventory_key!=self.input_key():return
         folder=self.destination.get().strip()
         if not folder:return
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
@@ -380,7 +434,14 @@ class App:
         except (OSError,ValueError,KeyError,TypeError) as exc:
             messagebox.showerror("Resume inventory",str(exc));return
         self.pages=[p for p,rel,sel,done in rows]
-        self.url.set(data["address"]);self.scope.set(data.get("scope_value",""))
+        self.url.set(data["address"])
+        prior_scope=data.get("scope_resolved")
+        scope_value=data.get("scope_value","")
+        if not scope_value and prior_scope and prior_scope!=default_scope(data["address"]):
+            # Older automatic scope may have meant the whole domain.
+            # Keep the actual discovery scope of this restored inventory.
+            scope_value=prior_scope
+        self.scope.set(scope_value)
         self.destination.set(str(Path(path).parent))
         self.name_mode.set(data.get("name_mode","Heading"))
         self.section_folders.set(data.get("section_folders",True))
@@ -392,6 +453,7 @@ class App:
         self.exclude_terms.set(str(data.get("exclude_terms","")))
         self.include_images.set(bool(data.get("include_images",False)))
         self.inventory_key=self.input_key()
+        self.discovered_input_key=self.inventory_key
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
         self.done={i for i,(p,rel,sel,done) in enumerate(rows) if done}
@@ -444,7 +506,7 @@ class App:
         horizontal.pack(side="bottom",fill="x")
         vertical.pack(side="right",fill="y")
         choices.pack(side="left",fill="both",expand=True)
-        all_groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=str.casefold)
+        all_groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
         current=[]
         def filter_groups(*_):
             nonlocal current
@@ -474,6 +536,24 @@ class App:
         entry.focus_set()
         dialog.grab_set()
 
+    def choose_types(self):
+        dialog=tk.Toplevel(self.root);dialog.title("Show resource types")
+        dialog.transient(self.root)
+        frame=ttk.Frame(dialog,padding=16);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Select the file types to display:").pack(anchor="w",pady=(0,8))
+        current=set(self.type_filter.get().split(", "))
+        choices={label:tk.BooleanVar(value=("All types" in current or label in current)) for label in FILTER_TYPES[1:]}
+        for label,var in choices.items():
+            ttk.Checkbutton(frame,text=label,variable=var).pack(anchor="w",pady=2)
+        def apply():
+            selected=[label for label,var in choices.items() if var.get()]
+            self.type_filter.set("All types" if len(selected)==len(choices) else ", ".join(selected) or "None")
+            self.refresh()
+            dialog.destroy()
+        buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=(10,0))
+        ttk.Button(buttons,text="Apply",command=apply).pack(side="right")
+        ttk.Button(buttons,text="Cancel",command=dialog.destroy).pack(side="right",padx=6)
+        dialog.grab_set()
     def clear_filters(self):
         self.search_text.set("")
         self.type_filter.set("All types")
@@ -516,7 +596,7 @@ class App:
             planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
         if hasattr(self,"group_box"):
-            groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1})
+            groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
             self.group_box.configure(values=groups)
             if self.group.get() not in groups:self.group.set(groups[0] if groups else "")
         old_scroll=self.tree.yview()[0] if self.tree.get_children() else 0.0
@@ -588,7 +668,7 @@ class App:
                 self.events.put(("discovery_retried",pages,issues,accepted))
             self.launch(work)
             return
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key()
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
             self.events.put(("discovered",pages,issues))
@@ -617,6 +697,7 @@ class App:
                 if isinstance(d,dict) and d.get("url"):
                     u=logical_url(d["url"])
                     return u not in accepted and u not in {p.url for p in self.pages if p.kind in ("file","media")}
+                if isinstance(d,dict) and d.get("status")=="deferred":return False
                 return True
             except (ValueError,TypeError):return True
         self.discovery_issues=list(dict.fromkeys([s for s in self.discovery_issues if unresolved(s)]+new_issues))
@@ -675,7 +756,8 @@ class App:
                 elif kind=="error":self.operation_errors.append(e[1]);self.status.set(e[1])
                 elif kind=="finished":self.active=False;self.refresh()
         except queue.Empty:pass
-        self.root.after(100,self.poll)
+        self.poll_id=self.root.after(100,self.poll)
 
 if __name__=="__main__":
     root=tk.Tk();App(root);root.mainloop()
+

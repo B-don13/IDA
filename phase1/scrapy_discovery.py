@@ -16,6 +16,7 @@ from .link_policy import is_resource_link, excluded_action
 from twisted.internet.threads import deferToThread
 from .readiness import wait_async
 from .identity import logical_url
+from .scope import inside, scope_pattern
 from scrapy.downloadermiddlewares.retry import get_retry_request
 
 class ExistingBrowserMiddleware:
@@ -30,6 +31,7 @@ class ExistingBrowserMiddleware:
         self.loop=None; self.thread=None; self.pw=None; self.browser=None; self.page=None
     def process_request(self,request,spider):
         if spider.stop_requested.is_set():raise IgnoreRequest('Discovery stopped by user')
+        self.include_images=spider.include_images
         return deferToThread(self.render,request)
     def process_exception(self,request,exception,spider):
         if spider.stop_requested.is_set() or isinstance(exception,IgnoreRequest):return None
@@ -66,21 +68,29 @@ class ExistingBrowserMiddleware:
                 disposition=response.headers.get("content-disposition","")
                 if not content_type and not disposition:return
                 from .observed import plausible_record
-                item={"url":response.url,"status":response.status,
+                # The tab is reused; record the initiating top-level URL NOW,
+                # not whatever address the tab happens to have at render end.
+                frame=response.request.frame
+                if frame.page!=page:return
+                while frame.parent_frame is not None:frame=frame.parent_frame
+                item={"observed_top_url":logical_url(frame.url),"url":response.url,"status":response.status,
                       "content_type":content_type,"content_disposition":disposition,"request_type":kind}
                 if plausible_record(item):observed.append(item)
             except Exception:pass
         page.on("response",on_response)
         try:
             response=await page.goto(request.url,wait_until="domcontentloaded",timeout=35000)
-            if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
+            if not inside(page.url,self.scope):
                 raise IgnoreRequest("Redirected outside requested scope: "+page.url)
             if response is None:raise IgnoreRequest("No response")
             content=await wait_async(page,request.url)
-            if not (page.url==self.scope or page.url.startswith(self.scope+"/") or page.url.startswith(self.scope+"?")):
+            if not inside(page.url,self.scope):
                 raise IgnoreRequest("Rendered navigation left requested scope: "+page.url)
-            for asset in {v["url"]:v for v in observed}.values():
-                print("IDA_RESOURCE "+json.dumps({"page_url":logical_url(page.url),**asset}),flush=True)
+            accepted_source=logical_url(page.url)
+            matching_assets={v["url"]:v for v in observed
+                             if v["observed_top_url"]==accepted_source}
+            for asset in matching_assets.values():
+                print("IDA_RESOURCE "+json.dumps({"page_url":accepted_source,**asset}),flush=True)
             print("IDA_TIMING "+json.dumps({"event":"page_rendered","url":request.url,"resolved_url":page.url,"duration_ms":round((time.monotonic()-started)*1000)}),flush=True)
             return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
@@ -109,8 +119,7 @@ class WebsiteSpider(CrawlSpider):
         self.include_images=bool(include_images)
         # Native Scrapy LinkExtractor deny expressions for owner-supplied literal terms.
         self.exclude_terms=[str(s).strip() for s in (exclude_terms or []) if str(s).strip()]
-        s=scope.rstrip("/")
-        self.rules=(Rule(LinkExtractor(allow=(r"^"+re.escape(s)+r"(?:/|\?|$)",),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
+        self.rules=(Rule(LinkExtractor(allow=(scope_pattern(scope),),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
         super().__init__(*args,**kwargs)
     def normalize_links(self,links):
         for link in links:link.url=logical_url(link.url)
@@ -140,10 +149,20 @@ def main():
     crawler=process.create_crawler(WebsiteSpider)
     def item_scraped(item,response,spider):
         print("IDA_PAGE "+json.dumps(dict(item)),flush=True)
+    scheduled=set()
+    visited=set()
+    def request_scheduled(request,spider):
+        scheduled.add(logical_url(request.url))
+    def response_received(response,request,spider):
+        visited.add(logical_url(request.url))
     def spider_closed(spider,reason):
-        print("IDA_DONE "+json.dumps({"reason":reason,"stats":{k:v for k,v in spider.crawler.stats.get_stats().items() if isinstance(v,(str,int,float,bool))}}),flush=True)
+        print("IDA_DONE "+json.dumps({"reason":reason,
+            "pending_urls":sorted(scheduled-visited) if reason!="finished" or stop_requested.is_set() else [],
+            "stats":{k:v for k,v in spider.crawler.stats.get_stats().items() if isinstance(v,(str,int,float,bool))}}),flush=True)
     crawler.signals.connect(item_scraped,signal=signals.item_scraped,weak=False)
     crawler.signals.connect(spider_closed,signal=signals.spider_closed,weak=False)
+    crawler.signals.connect(request_scheduled,signal=signals.request_scheduled,weak=False)
+    crawler.signals.connect(response_received,signal=signals.response_received,weak=False)
     stop_requested=threading.Event()
     def stop_listener():
         # A raw pipe read avoids waiting on the text IO layer at interpreter exit.
@@ -161,3 +180,4 @@ def main():
     process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images)
     process.start()
 if __name__=="__main__":main()
+

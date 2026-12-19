@@ -1,0 +1,13 @@
+# Inventory workflow and course scope correction
+
+Development branch: development/inventory-usability. Owner's installed baseline remains 0.17.0-alpha.1, source 4370dbca6f5ddb3933b070e24321dad40d6c0552. The Windows run 50064392123 passed the core contracts and actual desktop inventory interactions, authenticated fictional textbook recovery, capture, offline frames, and receipt reuse. It failed at the independent public-site acquisition assertion: the test still assumed all rows were preselected. This is a test-contract defect, not evidence that the rest of the public acquisition test passed.
+
+## Changes
+- Keep explicit selection, fix the automated public case to select visible rows before Acquire, and retain the no-selection assertion.
+- Recognize numeric curriculum routes (/courses/enrolled/ID and /courses/ID/lectures/...) as one course scope. Use the same URL-boundary rule for Scrapy, browser redirects, accepted pages and retry addresses. Explicit website-root scope still permits the full host. This is a route-family improvement, not a universal semantic course classifier.
+- Capture scheduled-but-unvisited native Scrapy addresses on page-cap/user interruption as deferred; do not mislabel caps as resource failures. Keep actual discovery settings separate from edited UI settings, including restoring the earlier scope of older resumed inventories.
+- Discard browser response candidates whose initiating top-level frame URL differs from the completed render. This reduces stale-tab attribution; it does not prove player/lesson identity when a home page genuinely initiates several media requests.
+- Multi-type filtering, natural number sort, effective scope display, and naming dialog with resource-specific metadata values, token insertion and live path preview. Saved file naming controls remain locked to retain receipt consistency.
+- Capture native Windows course/preview screenshots when possible. Native integrated fixture adds six lesson URLs, one enrolled landing, a cross-course link, cap reporting, exact coverage and cached naming checks.
+
+Local verification: source compiles; pure course scope, natural sort, multi-type classification and 1,700 row inventory view tests passed. The integrated Windows run is needed to validate browser/Scrapy behavior, GUI rendering, recovery and actual acquisition. Do not promote or package as a completed release until qualification. Remaining: actual Code with Mosh entire 187-lesson course coverage; stable media locator refresh, HLS subtitle-only tracks and language association; owner real Windows acceptance on unfamiliar authenticated provider.

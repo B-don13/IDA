@@ -28,16 +28,7 @@ def browser_endpoint():
         raise RuntimeError("In your running Chrome, open chrome://inspect/#remote-debugging and enable remote debugging. Confirm the connection in Chrome when requested.") from e
     return f"ws://127.0.0.1:{port}{path}"
 
-def default_scope(url):
-    s=urlsplit(url)
-    if s.scheme not in ("https","http") or not s.netloc:raise ValueError("Enter an HTTP or HTTPS page address.")
-    match=re.match(r"(/learning/course/[^/]+)(?:/|$)",s.path)
-    return f"{s.scheme}://{s.netloc}"+(match[1]+"/" if match else "/")
-
-def inside(url,scope):
-    u,s=urlsplit(url),urlsplit(scope)
-    base=s.path.rstrip("/")
-    return u.scheme==s.scheme and u.netloc==s.netloc and (not base or u.path==base or u.path.startswith(base+"/"))
+from .scope import default_scope, inside
 
 def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False):
     if not inside(start,scope):raise ValueError("Starting page must be within scope")
@@ -130,8 +121,17 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         summary=json.loads(data)
                         diagnostic({"event":"crawler_summary",**summary})
                         reason=summary.get("reason")
-                        if not pages:issues.append(str(summary))
-                        if reason!="finished":issues.append("Crawler stopped: "+str(reason))
+                        if reason=="closespider_pagecount" or stopped() or reason=="ida_stopped":
+                            # Limits and user interruption are incomplete coverage, not failed resources.
+                            issues.append(json.dumps({"status":"deferred","reason":
+                                "Configured page limit reached" if reason=="closespider_pagecount" else "Discovery stopped by user"}))
+                            for address in summary.get("pending_urls", []):
+                                pending.append({"url":address,"status":"deferred",
+                                                "error":"Not visited before discovery stopped"})
+                        elif reason!="finished":
+                            issues.append("Crawler stopped: "+str(reason))
+                        elif not pages and not pending:
+                            issues.append("No usable resources were discovered.")
                 except Exception as exc:issues.append(str(exc))
             code=proc.wait()
     if not stopped() and (code or not done):raise RuntimeError(f"Scrapy did not finish normally (exit {code}).")
@@ -139,9 +139,9 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
     for issue in pending:
         key=logical_url(issue['url'])
         if key in resolved:diagnostic({"event":"recovered_issue",**issue})
-        else:unresolved[key]=issue
+        elif key not in unresolved or issue.get("status")!="deferred":unresolved[key]=issue
     for issue in unresolved.values():
-        if "Discovery stopped by user" in issue.get("error",""):
+        if "Discovery stopped by user" in issue.get("error","") or issue.get("status")=="deferred":
             issue={"url":issue["url"],"status":"deferred",
                    "reason":"Not visited because discovery was stopped"}
         issues.append(json.dumps(issue,ensure_ascii=False))
@@ -329,3 +329,4 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
             if bridge is not None:bridge.close()
         # Disconnect the Playwright client. Never shut down the owner's browser.
     return results
+

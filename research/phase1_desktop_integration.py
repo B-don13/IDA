@@ -15,6 +15,7 @@ fail_six=False
 transient_fault=False
 block_course_test=False
 route_download_requests=0
+foreign_course_requests=0
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -33,6 +34,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         global transient_fault,block_course_test
         p=urlsplit(self.path).path
+        # Separate course landing/lesson route families plus a link to many
+        # unrelated pages. This stands in for an ordinary enrolled course.
+        if p=="/courses/enrolled/417695":
+            if "fixture_session=authorized" not in self.headers.get("Cookie",""):
+                return self.send(302,"",headers=(("Location","/signin"),))
+            links='<a href="/courses/417696/lectures/1">Another course</a>'
+            links+=''.join(f'<a href="/courses/417695/lectures/{i}">Lesson {i}</a>' for i in range(1,7))
+            return self.send(200,'<html><title>Example Curriculum</title><h1>Example Curriculum</h1>'+links+'</html>')
+        if p.startswith("/courses/417696/"):
+            global foreign_course_requests
+            foreign_course_requests+=1
+            return self.send(200,"<title>Other course</title><h1>Other course</h1>")
+        if p.startswith("/courses/417695/lectures/"):
+            if "fixture_session=authorized" not in self.headers.get("Cookie",""):
+                return self.send(302,"",headers=(("Location","/signin"),))
+            i=int(p.rsplit("/",1)[1])
+            return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1><h2>Example Curriculum</h2><div data-section-title="Section {1 if i<=3 else 2}">Lesson content</div><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
         if p=="/public/marked-download":
             return self.send(200,'''<html><title>Example Lesson</title>
                 <h1>Example Lesson</h1>
@@ -411,6 +429,9 @@ try:
         assert any(p.url.endswith("/public/fileattachment") and p.download_name=="Unit Instructions.docx" for p in app.pages)
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
+        assert not app.selected and app.acquire_btn.instate(["disabled"])
+        app.select(True)
+        assert len(app.selected)==9
         app.acquire_btn.invoke();pump(120)
         assert len(app.done)==9
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
@@ -501,6 +522,49 @@ try:
             "resource_discovered":True,"source_associated":True,
             "original_mp4_verified":True,"decoded":True})
 
+        # Course-scoped real browser discovery; the enrolled alias and lesson
+        # directory differ. A cap must be visible as deferred coverage.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/courses/enrolled/417695")
+        app.destination.set(str(ROOT/"course_scope"));app.max_pages.set("2")
+        root.update();app.discover_btn.invoke();pump(120)
+        from phase1.reporting import issue_counts
+        failed,deferred=issue_counts(app.discovery_issues)
+        assert failed==0 and deferred>0 and len(app.pages)<7
+        assert foreign_course_requests==0
+        assert app.report_data()["discovered_with"]["scope"]==origin+"/courses/417695/"
+        capped=app.report_data()["discovered_with"]["max_pages"]
+        app.max_pages.set("100");root.update()
+        assert app.report_data()["discovered_with"]["max_pages"]==capped
+        assert not app.report_data()["inventory_matches_input"]
+        # Fresh scan with a sufficient budget gives the independently enumerated curriculum.
+        app.discover_btn.invoke();pump(120)
+        assert {p.url for p in app.pages}=={origin+"/courses/enrolled/417695"}|{origin+f"/courses/417695/lectures/{i}" for i in range(1,7)}
+        assert all(p.course=="Example Curriculum" for p in app.pages)
+        assert not app.discovery_issues and foreign_course_requests==0
+        assert not app.selected
+        # Built-in field edits must update cached paths with no new navigation.
+        previous_events=len(app.diagnostics)
+        app.name_template.set("{Heading} - {Site}")
+        app.folder_template.set("{Course}/{Section}")
+        root.update()
+        assert len(app.diagnostics)==previous_events and len(app.paths)==7
+        assert all("Example Curriculum" in str(path) for path in app.paths)
+        record("course_scope_and_cap",{"expected":7,"observed":len(app.pages),
+            "foreign_course_requests":foreign_course_requests,"page_cap_deferred":deferred,
+            "cached_naming":True,"actual_run_settings":True})
+        try:
+            from PIL import ImageGrab
+            root.update_idletasks()
+            x,y=root.winfo_rootx(),root.winfo_rooty()
+            ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"course_inventory.png")
+            app.show_template_help();root.update_idletasks()
+            window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+            x,y=window.winfo_rootx(),window.winfo_rooty()
+            ImageGrab.grab(bbox=(x,y,x+window.winfo_width(),y+window.winfo_height())).save(ROOT/"naming_preview.png")
+            window.destroy()
+        except Exception as exc:record("course_screenshot_unavailable",str(exc))
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise
@@ -511,3 +575,4 @@ finally:
         try:proc.wait(timeout=10)
         except subprocess.TimeoutExpired:proc.kill();proc.wait()
     server.shutdown()
+
