@@ -70,7 +70,15 @@ def candidate(data,source):
     if not name or name in (".",".."):name="Observed resource"
     # Keep source name for ordinary human browsing; the output planner adds
     # an extension based on the actual response MIME when absent.
-    return Page(url,name,name,source.section,source.course,source.wgu,
+    row=Page(url,name,name,source.section,source.course,source.wgu,
                 kind="media" if mime in STREAM_TYPES else "file",
                 source_page=source.url,custom=dict(source.custom),site=source.site,
                 mime_type=mime,observed_method="playwright_response",download_name=download_name)
+    from .media_kind import caption_playlist,caption_language
+    language=caption_language(url) if caption_playlist(row) else ""
+    if language and source.section and (source.wgu or source.course):
+        from dataclasses import replace
+        name=(source.heading or source.title)+" - "+language+" subtitles"
+        return replace(row,title=name,heading=name,link_text=language+" subtitle rendition")
+    return row
+

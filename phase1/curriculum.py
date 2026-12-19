@@ -45,3 +45,46 @@ def observed_course_aliases(content,source,scope,known=()):
         # A single link could be a recommendation, not a curriculum.
         if len(group)>=2:return group
     return set()
+
+def current_lesson_metadata(doc,canonical):
+    """Resolve the exact current lesson against its own course-outline group.
+
+    A numeric lesson address and a corroborated slug link can identify the
+    same lesson, but an identical lecture number on another course cannot.
+    Never use the first sidebar section just because it appears first.
+    Return (course, section, heading) when there is unambiguous evidence.
+    """
+    import re
+    u=urlsplit(canonical)
+    match=re.fullmatch(r"/courses/(\d+)/lectures/(\d+)/?",u.path)
+    if not match:return None
+    course_id,lesson_id=match.groups()
+    found=[]
+    for group in doc.xpath('//*['+_class("course-section")+']'):
+        labels=group.xpath('./*['+_class("section-title")+']')
+        if len(labels)!=1:continue
+        section=" ".join(labels[0].text_content().split())
+        if not section:continue
+        for a in group.xpath('.//*['+_class("section-list")+']//a[@href]'):
+            target=urlsplit(urljoin(canonical,a.get("href","")))
+            if (target.scheme,target.netloc)!=(u.scheme,u.netloc):continue
+            route=re.fullmatch(r"/courses/([a-zA-Z0-9][a-zA-Z0-9_-]*)/lectures/(\d+)/?",target.path)
+            if not route or route[2]!=lesson_id:continue
+            if route[1]!=course_id:
+                if route[1].isdigit() or a.get("data-ss-course-id")!=course_id or a.get("data-ss-lecture-id")!=lesson_id:continue
+            # Ancestor group and exact matched lesson provide evidence for
+            # the section. The heading must be corroborated by the lesson's
+            # own accessible name, without the trailing displayed runtime.
+            label_nodes=a.xpath('.//*['+_class("lecture-name")+']')
+            label=" ".join((label_nodes[0] if label_nodes else a).text_content().split())
+            label=re.sub(r"\s*\(\d+:\d{2}(?::\d{2})?\)\s*$","",label).strip()
+            courses=group.xpath('ancestor::*['+_class("course-sidebar")+'][1]//h2[not(ancestor::*['+_class("course-section")+'])]')
+            course=" ".join(courses[0].text_content().split()) if len(courses)==1 else ""
+            # Do not silently replace a heading with a generic Start/Continue
+            # action; require exact visible lesson-title corroboration.
+            visible=[ " ".join(node.text_content().split()) for node in doc.xpath(
+                '//h2['+_class("section-title")+' and not(ancestor::*['+_class("course-section")+' or '+_class("course-sidebar")+'])]')]
+            heading=label if label and label in visible else ""
+            found.append((course,section,heading))
+    unique=set(found)
+    return next(iter(unique)) if len(unique)==1 else None

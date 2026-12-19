@@ -42,7 +42,7 @@ def normalize_space(value):
     """
     return " ".join(unicodedata.normalize("NFC",str(value or "")).split())
 
-def generic_section(doc,heading,title=""):
+def generic_section(doc,heading,title="",explicit_only=False):
     """Discover ordinary section context from semantic metadata or breadcrumbs.
 
     Deliberately reject a complete article/container's text as a section name.
@@ -53,14 +53,15 @@ def generic_section(doc,heading,title=""):
         '//*[@data-section-title][1]/@data-section-title',
         '//body/@data-section',
         '//meta[@name="category"]/@content',
-        '//*[contains(concat(" ",normalize-space(@class)," ")," section-title ")]/text()',
+        '//*[contains(concat(" ",normalize-space(@class)," ")," section-title ") and not(ancestor::*[contains(concat(" ",normalize-space(@class)," ")," course-section ") or contains(concat(" ",normalize-space(@class)," ")," slim-section ")])]/text()',
         '//*[contains(concat(" ",normalize-space(@class)," ")," section-heading ")]/text()'
     ]
+    if explicit_only:fields=fields[:5] # Do not mistake an unmatched sidebar heading for current membership.
     for expr in fields:
         values=doc.xpath(expr)
         for v in values[:2]:
             label=" ".join(str(v).split())
-            if 2<=len(label)<=110:return label
+            if 2<=len(label)<=110 and label.casefold() not in (heading.casefold(),title.casefold()):return label
     # Structured crumbs are usually more dependable than arbitrary CSS classes.
     navs=doc.xpath('//*[self::nav or self::ol or self::ul]['+
         'contains(translate(@aria-label,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"breadcrumb") or '+
@@ -102,7 +103,14 @@ def extract(content, url, selectors=None):
     if wgu:
         return Page(canonical,title,heading,part[1],part[2],True,**fields)
     heading = h1 or heading or title
-    section = generic_section(doc,heading,title)
+    from .curriculum import current_lesson_metadata
+    curriculum=current_lesson_metadata(doc,canonical)
+    if curriculum:
+        course,section,lesson_heading=curriculum
+        return Page(canonical,title,lesson_heading or heading,section,course,False,**fields)
+    recognized_outline=bool(re.fullmatch(r"/courses/\d+/lectures/\d+/?",urlsplit(canonical).path)
+        and doc.xpath('//*[contains(concat(" ",normalize-space(@class)," ")," course-section ")]'))
+    section = generic_section(doc,heading,title,explicit_only=recognized_outline)
     return Page(canonical,title,heading,section,"",False,**fields)
 
 def clean(s):
@@ -132,8 +140,8 @@ def render_template(page,template):
 
 def output_extension(page):
     if page.kind=="media":
-        from .media_kind import unsupported_media_reason
-        return ".m3u8" if unsupported_media_reason(page) else ".mp4"
+        from .media_kind import caption_playlist
+        return ".vtt" if caption_playlist(page) else ".mp4"
     if page.kind=="file":
         filename_ext=PurePosixPath(page.download_name.replace("\\","/")).suffix.lower()
         if re.fullmatch(r"\.[a-z0-9]{1,10}",filename_ext):return filename_ext

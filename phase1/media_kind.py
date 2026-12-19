@@ -1,13 +1,16 @@
-"""Media format cues used consistently in inventory, naming and acquisition."""
+"""Distinguish explicit HLS text renditions from playable AV streams."""
+import re
 from urllib.parse import urlsplit
 from pathlib import PurePosixPath
 
-def unsupported_media_reason(page):
-    # A text-labelled HLS manifest is not a video. Until a caption-manifest
-    # adapter validates and joins subtitle segments, do not offer MP4 capture.
-    if page.kind != "media":return ""
+def caption_playlist(page):
+    if page.kind!="media":return False
     path=urlsplit(page.url).path.casefold()
     mime=(page.mime_type or "").casefold()
-    if "textstream" in path and (PurePosixPath(path).suffix==".m3u8" or "mpegurl" in mime):
-        return "Caption-only playlist: segmented subtitle acquisition not yet supported. Select an available VTT/SRT file instead."
-    return ""
+    return (PurePosixPath(path).suffix==".m3u8" or "mpegurl" in mime) and (
+        "textstream" in path or page.extension_hint==".vtt")
+
+def caption_language(url):
+    name=PurePosixPath(urlsplit(url).path).name
+    match=re.search(r"(?:textstream|subtitles?|captions?)[_-]([a-z]{2,3}(?:-[a-z]{2,8})?)(?:[=_.-]|$)",name,re.I)
+    return match[1].casefold() if match else ""

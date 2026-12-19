@@ -13,7 +13,8 @@ from .receipt import Receipt
 from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
-from .media_kind import unsupported_media_reason
+from .media_kind import caption_playlist
+from .captions import acquire_captions
 from .locator_refresh import authorization_failure,refresh_from_browser
 from .streaming import stream_original
 from .file_output import reconcile_original_target,provisional_file_type
@@ -169,9 +170,12 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         if current is None:
             pages[resource.url]=resource
             diagnostic({"event":"network_resource_candidate","url":resource.url,"source":parent.url,"mime":resource.mime_type})
-        elif current.kind=="file" and not current.mime_type:
+        elif current.kind in ("file","media") and not current.mime_type:
             from dataclasses import replace
-            pages[resource.url]=replace(current,mime_type=resource.mime_type,
+            # An actual HLS/DASH response is stronger evidence than a
+            # provisional original-file DOM hint; keep explicit text-track
+            # metadata while allowing the native adapter to assemble it.
+            pages[resource.url]=replace(current,kind="media" if resource.kind=="media" else current.kind,mime_type=resource.mime_type,
                                              download_name=resource.download_name,observed_method="dom_and_response")
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
@@ -226,8 +230,6 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                 dest=folder.joinpath(*rel.parts)
                 capture_started=time.monotonic()
                 try:
-                    if (reason:=unsupported_media_reason(p)):
-                        raise ValueError(reason)
                     promoted=output_receipt.promoted_path(rel,p) if provisional_file_type(p,dest) else None
                     if promoted is not None:
                         actual=folder.joinpath(*promoted.parts)
@@ -250,11 +252,13 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                                         "source":p.source_page,"method":"verified_source_page"})
                         return fresh
                     if p.kind=="media":
-                        progress(i,"Acquiring supported non-DRM media using yt-dlp")
+                        caption=caption_playlist(p)
+                        progress(i,"Assembling subtitle playlist using yt-dlp" if caption else "Acquiring supported non-DRM media using yt-dlp")
                         # Native cookie scoping; one retry using a freshly observed
                         # equivalent signed URL, while retaining original receipt identity.
                         def download_media(address):
-                            return acquire_stream(address,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
+                            adapter=acquire_captions if caption else acquire_stream
+                            return adapter(address,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
                                 browser_cookies=context.cookies([address]),
                                 http_headers={"Referer":p.source_page} if p.source_page else None)
                         try:result=download_media(p.url)
@@ -262,12 +266,12 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             fresh=refresh_locator(err)
                             if not fresh:raise
                             result=download_media(fresh)
-                        diagnostic({"event":"media_acquired","url":p.url,**result,"source":p.source_page,
+                        diagnostic({"event":"caption_playlist_acquired" if caption else "media_acquired","url":p.url,**result,"source":p.source_page,
                                     "duration_ms":round((time.monotonic()-capture_started)*1000)})
                         try:output_receipt.record(rel,p)
                         except (OSError,ValueError) as exc:
                             diagnostic({"event":"receipt_error","url":p.url,"error":str(exc)})
-                        results[i]=(True,str(dest));progress(i,"Saved assembled media")
+                        results[i]=(True,str(dest));progress(i,"Saved assembled captions" if caption else "Saved assembled media")
                         continue
                     if p.kind=="file":
                         progress(i,"Streaming original file using Requests")

@@ -48,17 +48,45 @@ assert not observed_course_aliases('<a href="/courses/curriculum-slug/lectures/1
 print("PASS: exact observed course slug curriculum aliases, ambiguity rejection, no unrelated recommendation expansion")
 
 from phase1.metadata import plan_paths
-from phase1.media_kind import unsupported_media_reason
+from phase1.media_kind import caption_playlist,caption_language
 caption=Page(host+"/media/textstream_eng=1000.m3u8","Caption","Caption","","",False,kind="media",mime_type="application/x-mpegurl")
 video=Page(host+"/media/master.m3u8","Stream","Stream","","",False,kind="media",mime_type="application/x-mpegurl")
 vtt=Page(host+"/captions/en.vtt","Caption","Caption","","",False,kind="file",mime_type="text/vtt")
-assert unsupported_media_reason(caption)
-assert not unsupported_media_reason(video) and not unsupported_media_reason(vtt)
-assert [p.suffix for p in plan_paths([caption,video,vtt])]==[".m3u8",".mp4",".vtt"]
-print("PASS: text-labelled HLS playlist no longer has a misleading movie output; VTT and regular stream remain eligible")
+assert caption_playlist(caption)
+assert caption_language(caption.url)=="eng"
+assert not caption_playlist(video) and not caption_playlist(vtt)
+assert [p.suffix for p in plan_paths([caption,video,vtt])]==[".vtt",".mp4",".vtt"]
+print("PASS: explicit caption playlist plans WebVTT, regular stream plans MP4 and direct VTT retained")
 
 from phase1.identity import logical_url
 assert logical_url(host)==logical_url(host+"/")
 assert logical_url(host+"?mode=one")==host+"/?mode=one"
 assert logical_url(host+"/path")!=logical_url(host+"/path/")
 print("PASS: equivalent origin-root canonical addresses; preserve actual path and query distinctions")
+
+
+# Actual observed lesson sidebar shape: earlier section is not the current
+# section, slug aliases carry numeric course and lecture corroboration.
+from phase1.metadata import extract
+from phase1.associations import associate_courses
+from phase1.resources import extract_candidates
+lesson=host+"/courses/417695/lectures/15"
+outline='''<html><head><title>Lesson Two | Example</title></head><body>
+<div class="course-sidebar"><div><h2>Example Course</h2></div>
+<div class="course-section"><div class="section-title">Getting Started</div>
+<ul class="section-list"><li><a href="/courses/example/lectures/1" data-ss-course-id="417695" data-ss-lecture-id="1">Other Lesson</a></li></ul></div>
+<div class="course-section"><div class="section-title">Machine Learning (30m)</div>
+<ul class="section-list"><li><a href="/courses/example/lectures/15" data-ss-course-id="417695" data-ss-lecture-id="15"><span class="lecture-name">Lesson Two (6:26)</span></a></li></ul></div></div>
+<h2 class="section-title">Lesson Two</h2><video><track src="/textstream_eng=1000.m3u8" srclang="en"></video>
+</body></html>'''
+p=extract(outline,lesson)
+assert (p.course,p.section,p.heading,p.title)==("Example Course","Machine Learning (30m)","Lesson Two","Lesson Two | Example")
+track=extract_candidates(outline,p)[0]
+assert caption_playlist(track) and track.section==p.section and track.course==p.course
+assert plan_paths([p,track])[1].suffix==".vtt"
+assert "Machine Learning" in str(plan_paths([p,track])[1])
+wrong=extract(outline.replace('data-ss-course-id="417695" data-ss-lecture-id="15"','data-ss-course-id="999" data-ss-lecture-id="15"'),lesson)
+assert wrong.section not in ("Getting Started","Machine Learning (30m)") and not wrong.course
+ambiguous=outline.replace('</div></div>\n<h2 class="section-title">Lesson Two</h2>','</div><div class="course-section"><div class="section-title">Unrelated</div><ul class="section-list"><li><a href="/courses/417695/lectures/15">Lesson Two</a></li></ul></div></div>\n<h2 class="section-title">Lesson Two</h2>')
+assert extract(ambiguous,lesson).section not in ("Getting Started","Machine Learning (30m)","Unrelated")
+print("PASS: exact curriculum lesson section, course/heading, caption propagation, wrong-course/ambiguity rejection")

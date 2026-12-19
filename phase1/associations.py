@@ -12,7 +12,8 @@ def associate_courses(rows):
     landing={p.heading.casefold():p.heading for p in rows
              if p.kind=="html" and not p.wgu and p.heading}
     references=Counter(p.h2.casefold() for p in rows if p.kind=="html"
-                       and not p.wgu and not p.course and p.h2
+                       and not p.wgu and p.h2
+                       and (not p.course or p.course.casefold()==p.h2.casefold())
                        and p.h2.casefold()!=p.heading.casefold())
     corroborated={key:title for key,title in landing.items()
                   if references[key]>=2}
@@ -31,3 +32,4 @@ def associate_courses(rows):
         if course!=p.course or section!=p.section:
             updated[p.url]=replace(p,course=course,section=section)
     return [updated.get(p.url,p) for p in rows]
+

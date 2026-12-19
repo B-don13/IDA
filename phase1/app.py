@@ -12,7 +12,7 @@ from .picker import choose_element
 from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
 from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key
-from .media_kind import unsupported_media_reason
+from .media_kind import caption_playlist
 from .file_output import provisional_file_type
 
 class App:
@@ -505,14 +505,14 @@ class App:
     def select(self,yes):
         if self.active:return
         # Select only the displayed filtered rows, never invisible resources.
-        self.selected={i for i in self.visible_rows if not unsupported_media_reason(self.pages[i])} if yes else set()
+        self.selected=set(self.visible_rows) if yes else set()
         self.refresh()
         self.status.set(f"Selected {len(self.selected)} of {len(self.pages)} discovered resources.")
     def select_group(self):
         if self.active:return
         folder=self.group.get()
         if not folder:return
-        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder and not unsupported_media_reason(self.pages[i])}
+        self.selected={i for i,p in enumerate(self.paths) if str(p.parent)==folder}
         self.search_text.set("")
         self.type_filter.set("All types")
         self.selected_only.set(False)
@@ -614,8 +614,6 @@ class App:
         i=self.tree.identify_row(e.y)
         if i and self.tree.identify_column(e.x)=="#1":
             index=int(i)
-            if (reason:=unsupported_media_reason(self.pages[index])):
-                self.status.set(reason);return
             if index in self.selected:self.selected.remove(index)
             else:self.selected.add(index)
             self.refresh()
@@ -647,11 +645,18 @@ class App:
             self.status.set(naming_error+"; rediscover after configuring the metadata field.")
             planned=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
         self.paths=[self.locked_paths.get(p.url,planned[i]) if self.locked_paths is not None else planned[i] for i,p in enumerate(self.pages)]
+        # Migrate unsaved legacy caption paths to their true .vtt format;
+        # preserve already verified receipt paths, and never collide with
+        # any other locked or planned output.
+        used={str(path).casefold() for path in self.paths}
         for i,p in enumerate(self.pages):
-            if i not in self.done and (reason:=unsupported_media_reason(p)):
-                self.selected.discard(i)
-                self.row_status[i]=reason
-                self.paths[i]=planned[i]  # Correct misleading historical MP4 previews for unacquired text manifests.
+            if i not in self.done and caption_playlist(p) and self.paths[i].suffix.lower()!=".vtt":
+                used.discard(str(self.paths[i]).casefold())
+                base=planned[i];actual=base;n=2
+                while str(actual).casefold() in used:
+                    actual=base.with_name(f"{base.stem} ({n}){base.suffix}");n+=1
+                used.add(str(actual).casefold());self.paths[i]=actual
+                if self.locked_paths is not None:self.locked_paths[p.url]=actual
         if hasattr(self,"group_box"):
             groups=sorted({str(p.parent) for p in self.paths if len(p.parts)>1},key=natural_key)
             self.group_box.configure(values=groups)
@@ -766,7 +771,7 @@ class App:
         if self.active or self.inventory_key!=self.input_key():return
         try:ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and not unsupported_media_reason(self.pages[i]) and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
+        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
         if not ids:return
         try:
             plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get())

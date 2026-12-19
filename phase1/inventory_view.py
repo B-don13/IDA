@@ -23,8 +23,8 @@ def resource_type(page):
     suffix=PurePosixPath(uri.path).suffix.lower()
     hint=(getattr(page,"extension_hint","") or "").lower()
     mime=(getattr(page,"mime_type","") or "").split(";",1)[0].lower()
-    label=(uri.path+" "+page.heading+" "+page.title).lower()
-    if "textstream" in label and (suffix==".m3u8" or "mpegurl" in mime):
+    from .media_kind import caption_playlist
+    if caption_playlist(page):
         return "Subtitles"
     if suffix in _EXT_SUB or mime in ("text/vtt","application/x-subrip"):
         return "Subtitles"

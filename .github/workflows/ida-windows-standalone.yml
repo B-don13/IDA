@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: ida-standalone-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: windows-latest
@@ -23,7 +23,6 @@ jobs:
       - run: python -m compileall -q phase1 ida_entry.py research/ida_standalone_package.py
       - run: python -m pip install -r phase1/requirements.txt pyinstaller==6.17.0
       - run: python -m research.phase1_core_regression
-      - run: pyinstaller --noconfirm --clean ida.spec
       - run: python -m pip install Pillow
       - run: python -m playwright install chromium
       - name: Inventory, course scope, and original transfer contracts
@@ -36,6 +35,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Real browser signed resource renewal contract
         run: python -m research.phase1_locator_refresh_contract
+      - name: Native segmented caption production contract
+        run: python -m research.ida_caption_native_proof
+      - run: pyinstaller --noconfirm --clean ida.spec
       - name: Exercise bundled Scrapy worker in complete Windows integration
         run: |
           $env:IDA_TEST_FROZEN_WORKER=(Resolve-Path dist/IDA/IDA-Worker.exe).Path

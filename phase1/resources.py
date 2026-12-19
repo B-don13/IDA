@@ -51,7 +51,7 @@ def extract_candidates(content,source,include_images=False):
                     name=(source.heading or source.title or name)+" - "+track_label+" subtitles"
             name=" ".join(str(name).split())[:150]
             kind="media" if extension in STREAMS else "file"
-            hint=inferred_extension(name) if not extension else ""
+            hint=".vtt" if node.tag=="track" and kind=="media" and extension==".m3u8" else (inferred_extension(name) if not extension else "")
             # The extension is inferred only; do not misrepresent it as MIME evidence.
             if hint and name.lower().startswith(("download ","get ","save ")):
                 label={".mp4":"Video",".mp3":"Audio",".pdf":"PDF",".zip":"Archive"}.get(hint,"Resource")

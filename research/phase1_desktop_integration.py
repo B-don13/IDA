@@ -55,7 +55,14 @@ class Handler(BaseHTTPRequestHandler):
             if "fixture_session=authorized" not in self.headers.get("Cookie",""):
                 return self.send(302,"",headers=(("Location","/signin"),))
             i=int(p.rsplit("/",1)[1])
-            return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1><h2>Example Curriculum</h2><div data-section-title="Section {1 if i<=3 else 2}">Lesson content</div><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
+            outline='<div class="course-sidebar"><h2>Example Curriculum</h2>'
+            for section in (1,2):
+                outline+=f'<div class="course-section"><div class="section-title">Section {section}</div><ul class="section-list">'
+                for lesson in range(1 if section==1 else 4,4 if section==1 else 7):
+                    outline+=f'<li><a href="/courses/example-curriculum/lectures/{lesson}" data-ss-course-id="417695" data-ss-lecture-id="{lesson}"><span class="lecture-name">Lesson {lesson} (1:00)</span></a></li>'
+                outline+='</ul></div>'
+            outline+='</div>'
+            return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1>'+outline+f'<h2 class="section-title">Lesson {i}</h2><p>Lesson content</p><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
         if p=="/public/signed-source":
             from html import escape
             url=origin+"/public/signed.pdf?part=one&X-Amz-Credential=fixture&X-Amz-Signature="+signed_generation+"&X-Amz-Expires=30"
@@ -92,6 +99,7 @@ class Handler(BaseHTTPRequestHandler):
               <audio><source src="/public/hls/index.m3u8"></audio>
               <video src="/public/lesson.mp4"></video>
               <track src="/public/captions.vtt" kind="captions" srclang="en">
+              <a href="/public/caption-hls/textstream_eng=1000.m3u8">English subtitle playlist</a>
               <main aria-busy="true">Fetching embedded document</main>
               <script>
               setTimeout(()=>Promise.all([
@@ -121,6 +129,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,b"PK-IDA-ORIGINAL-DOCX","application/octet-stream",
                 headers=(("Content-Disposition","attachment; filename*=UTF-8''Unit%20Instructions.docx"),))
         if p=="/public/captions.vtt":return self.send(200,"WEBVTT\n\n00:00:00.000 --> 00:00:01.800\nSynthetic caption.\n","text/vtt")
+        if p=="/public/caption-hls/textstream_eng=1000.m3u8":
+            return self.send(200,"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\none.vtt\n#EXTINF:2.0,\ntwo.vtt\n#EXT-X-ENDLIST\n","application/x-mpegurl")
+        if p=="/public/caption-hls/one.vtt":
+            return self.send(200,"WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:00.200 --> 00:00:00.900\nAlpha\n\n00:00:01.500 --> 00:00:02.500\nSpanning\n\n","text/vtt")
+        if p=="/public/caption-hls/two.vtt":
+            return self.send(200,"WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:180000\n\n00:00:00.500 --> 00:00:01.500\nSpanning\n\n00:00:01.600 --> 00:00:02.000\nBeta\n\n","text/vtt")
         if p=="/public/lesson.mp4":return self.send(200,(ROOT/"media-fixture"/"lesson.mp4").read_bytes(),"video/mp4")
         if p.startswith("/public/hls/"):
             file=(ROOT/"media-fixture"/"hls"/Path(p).name)
@@ -459,16 +473,16 @@ try:
         app.url.set(origin+"/public/index");app.scope.set(origin+"/public/")
         app.destination.set(str(ROOT/"public_outputs"));root.update()
         app.discover_btn.invoke();pump(120)
-        assert len(app.pages)==9 and {p.kind for p in app.pages}=={"html","file","media"}
+        assert len(app.pages)==10 and {p.kind for p in app.pages}=={"html","file","media"}
         assert any(p.url.endswith("/public/part2") and p.section=="Guides" for p in app.pages)
         assert any(p.url.endswith("/public/fileattachment") and p.download_name=="Unit Instructions.docx" for p in app.pages)
         assert any(p.url.endswith("/public/opaque-document") and p.mime_type=="application/pdf" and p.source_page.endswith("/public/index") for p in app.pages)
         assert not app.discovery_issues
         assert not app.selected and app.acquire_btn.instate(["disabled"])
         app.select(True)
-        assert len(app.selected)==9
+        assert len(app.selected)==10
         app.acquire_btn.invoke();pump(120)
-        assert len(app.done)==9
+        assert len(app.done)==10
         assert len(list((ROOT/"public_outputs").rglob("*.html")))==2
         assert (ROOT/"public_outputs"/"Guides"/"Another public document.html").exists()
         attachments=list((ROOT/"public_outputs").rglob("*.docx"))
@@ -480,8 +494,15 @@ try:
         assert len(pdf)==2 and all(x.read_bytes()==PDF_BYTES.encode("utf-8") for x in pdf)
         assert any(x.name=="opaque-document.pdf" for x in pdf)
         tracks=list((ROOT/"public_outputs").rglob("*.vtt"))
-        assert len(tracks)==1 and tracks[0].read_text(encoding="utf8").startswith("WEBVTT")
-        assert tracks[0].name=="Public Resource Index - en subtitles.vtt", tracks[0].name
+        assert len(tracks)==2 and all(x.read_text(encoding="utf8").startswith("WEBVTT") for x in tracks)
+        direct=next(x for x in tracks if x.name=="Public Resource Index - en subtitles.vtt")
+        assert "Synthetic caption." in direct.read_text(encoding="utf8")
+        assembled=next(x for x in tracks if x!=direct)
+        cues=assembled.read_text(encoding="utf8")
+        assert cues.count("WEBVTT")==1 and cues.count("Spanning")==1
+        assert "00:00:02.600 --> 00:00:03.000\nBeta" in cues
+        assert any(e["event"]=="caption_playlist_acquired" and e["cue_count"]==3 for e in app.diagnostics)
+        record("native_segmented_caption",{"exact_expected_cues":3,"deduplicated_overlap":True,"format":"vtt","path":assembled.name})
         media=list((ROOT/"public_outputs").rglob("*.mp4"))
         assert len(media)==2
         inspected=[]
@@ -492,7 +513,7 @@ try:
         assert any(x["video"] for x in inspected)
         for saved in (ROOT/"public_outputs").rglob("*.html"):
             assert "<html" in saved.read_text(encoding="utf-8").lower()
-        record("public_website",{"discovered":9,"html":2,"files":6,"media":1,"caption":True,"streamed_large":True,"attachment_headers":True,"generic_breadcrumb_section":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
+        record("public_website",{"discovered":10,"html":2,"files":6,"media":2,"caption":True,"streamed_large":True,"attachment_headers":True,"generic_breadcrumb_section":True,"extensionless_network_resource":True,"media_decode":inspected,"verified":True})
         # The PDF adapter must run independently of an installed SingleFile bridge.
         # The source/extension metadata comes from native Playwright observations.
         import phase1.controller as app_controller
@@ -628,6 +649,8 @@ try:
         app.discover_btn.invoke();pump(120)
         assert {p.url for p in app.pages}=={origin+"/courses/enrolled/417695"}|{origin+f"/courses/417695/lectures/{i}" for i in range(1,7)}
         assert all(p.course=="Example Curriculum" for p in app.pages)
+        assert all(p.section==f"Section {1 if int(p.url.rsplit('/',1)[1])<=3 else 2}" for p in app.pages if "/lectures/" in p.url)
+        assert all(p.heading==f"Lesson {p.url.rsplit('/',1)[1]}" for p in app.pages if "/lectures/" in p.url)
         assert not app.discovery_issues and foreign_course_requests==0
         assert not app.selected
         # Built-in field edits must update cached paths with no new navigation.
