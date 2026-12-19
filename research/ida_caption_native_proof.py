@@ -46,7 +46,8 @@ class Fixture(BaseHTTPRequestHandler):
         requests.append(path)
         mapping={"/textstream_en.m3u8":(MANIFEST,"application/x-mpegurl"),
                  "/one.vtt":(ONE,"text/vtt"),"/two.vtt":(TWO,"text/vtt"),
-                 "/missing.m3u8":(MANIFEST.replace(b"two.vtt",b"absent.vtt"),"application/x-mpegurl")}
+                 "/missing.m3u8":(MANIFEST.replace(b"two.vtt",b"absent.vtt"),"application/x-mpegurl"),
+                 "/live.m3u8":(MANIFEST.replace(b"#EXT-X-ENDLIST",b""),"application/x-mpegurl")}
         # Native engine must carry the supplied authorized session and referer.
         if "authorized=yes" not in self.headers.get("Cookie","") or self.headers.get("Referer")!=self.server.origin+"/lesson":
             self.send_error(403);return
@@ -86,7 +87,34 @@ try:
         try:download("/missing.m3u8",missing,cookiefile)
         except Exception as error:print("Missing segment rejected:",type(error).__name__,str(error)[:150])
         assert not missing.exists(),"Missing segment promoted incomplete file"
-        proof={"passed":True,"cue_times":hands,"deduplicated_overlap":True,
+        # Exact IDA production adapter uses the same pinned native engine,
+        # with bounded preflight, original authorized cookies and output guard.
+        from phase1.captions import acquire_captions
+        cookies=[{"name":"authorized","value":"yes","domain":"127.0.0.1","path":"/","secure":False,"expires":-1}]
+        headers={"Referer":server.origin+"/lesson"}
+        actual=folder/"production.vtt"
+        record=acquire_captions(server.origin+"/textstream_en.m3u8",actual,
+                                http_headers=headers,browser_cookies=cookies)
+        assert record["cue_count"]==3 and actual.read_bytes()==result.read_bytes()
+        assert record["format"]=="webvtt"
+        for name in ("missing","live"):
+            failed=folder/(name+"-production.vtt")
+            try:acquire_captions(server.origin+"/"+name+".m3u8",failed,http_headers=headers,browser_cookies=cookies)
+            except Exception as error:print("Production rejection",name,type(error).__name__,str(error)[:120])
+            else:raise AssertionError(name+" should fail")
+            assert not failed.exists()
+        before=actual.read_bytes()
+        try:acquire_captions(server.origin+"/textstream_en.m3u8",actual,http_headers=headers,browser_cookies=cookies)
+        except FileExistsError:pass
+        else:raise AssertionError("Existing file accepted")
+        assert actual.read_bytes()==before
+        aborted=folder/"aborted.vtt"
+        try:acquire_captions(server.origin+"/textstream_en.m3u8",aborted,stopped=lambda:True,http_headers=headers,browser_cookies=cookies)
+        except RuntimeError:pass
+        else:raise AssertionError("Stopped capture accepted")
+        assert not aborted.exists()
+        Path("caption-native-proof.vtt").write_bytes(actual.read_bytes())
+        proof={"passed":True,"production_adapter":True,"cue_times":hands,"deduplicated_overlap":True,
                "authorized_session":True,"missing_segment_rejected":True,"native_engine":"yt-dlp HlsFD"}
         Path("caption-native-proof.json").write_text(json.dumps(proof,indent=2),encoding="utf8")
         print("IDA_NATIVE_CAPTION_PROOF_PASS",json.dumps(proof))
