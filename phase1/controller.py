@@ -152,8 +152,6 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         elif reason!="finished":
                             issues.append("Crawler stopped: "+str(reason))
                         pending.extend(summary.get("frontier",[]))
-                        if summary.get("depth_deferred_count"):
-                            issues.append(json.dumps({"status":"deferred","reason":"Configured depth limit reached","count":summary["depth_deferred_count"]}))
                         if reason=="finished" and not pages and not pending and not seeds:
                             issues.append("No usable resources were discovered.")
                 except Exception as exc:issues.append(str(exc))
@@ -164,6 +162,9 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         key=logical_url(issue['url'])
         if key in resolved:diagnostic({"event":"recovered_issue",**issue})
         elif key not in unresolved or issue.get("status")!="deferred":unresolved[key]=issue
+    depth_unresolved=sum(issue.get("reason")=="Depth limit reached" for issue in unresolved.values())
+    if depth_unresolved:
+        issues.append(json.dumps({"status":"deferred","reason":"Configured depth limit reached","count":depth_unresolved}))
     for issue in unresolved.values():
         if "Discovery stopped by user" in issue.get("error","") or issue.get("status")=="deferred":
             issue={**issue,"status":"deferred",

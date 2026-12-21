@@ -7,6 +7,7 @@ from pathlib import Path,PurePosixPath
 from .controller import browser_endpoint,default_scope,discover,capture,sort_pages
 from .identity import logical_url
 from .scope import inside
+from .link_policy import excluded_action
 from .locator_refresh import stable_locator
 from .session import store as store_session,restore as restore_session,NAME as SESSION_NAME
 from .metadata import Page, plan_paths, render_template, BUILTIN_FIELDS
@@ -23,7 +24,7 @@ class App:
         self.root=root;root.title(f"IDA {__version__} — Website acquisition");root.geometry(f"{min(1380,root.winfo_screenwidth()-60)}x{min(780,root.winfo_screenheight()-125)}+20+20");root.minsize(950,560)
         self.pages=[];self.paths=[];self.selected=set();self.done=set();self.events=queue.Queue()
         self.stop_event=threading.Event();self.active=False;self.endpoint_override=None
-        self.inventory_key=None;self.discovered_input_key=None;self.visited_requests=set();self.lecture_aliases=set();self.advertised_lesson_ids=set();self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
+        self.inventory_key=None;self.discovered_input_key=None;self.visited_requests=set();self.crawl_summaries=[];self.lecture_aliases=set();self.advertised_lesson_ids=set();self.diagnostics=[];self.operation_errors=[];self.config_controls=[];self.locked_paths=None
         self.url=tk.StringVar();self.scope=tk.StringVar();self.destination=tk.StringVar(value=str(Path.home()/"Downloads"/"IDA"))
         self.name_mode=tk.StringVar(value="Heading");self.section_folders=tk.BooleanVar(value=True)
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
@@ -493,7 +494,9 @@ class App:
         if self.active:
             self.request_stop()
             self.root.after(250,self.close_window)
-        else:self.root.destroy()
+        else:
+            self.save_session()
+            self.root.destroy()
     def request_stop(self):
         self.stop_event.set();self.status.set("Stopping; finishing current operation…")
     def set_scope(self):
@@ -530,7 +533,7 @@ class App:
     def report_data(self):
         keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
         discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
-        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"crawl_summaries":self.crawl_summaries,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -547,7 +550,7 @@ class App:
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
               "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,
               "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
-              "discovered_input_key":list(self.discovered_input_key or self.inventory_key),"visited_requests":sorted(self.visited_requests),
+              "discovered_input_key":list(self.discovered_input_key or self.inventory_key),"visited_requests":sorted(self.visited_requests),"crawl_summaries":self.crawl_summaries,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
         try:store_session(folder,data)
@@ -584,6 +587,7 @@ class App:
         self.discovered_input_key=tuple(data.get("discovered_input_key",self.inventory_key))
         self.inventory_key=self.discovered_input_key
         self.visited_requests=set(data.get("visited_requests",[]))
+        self.crawl_summaries=list(data.get("crawl_summaries",[]))
         self.lecture_aliases=set(data.get("lecture_aliases",[]))
         self.advertised_lesson_ids={str(v) for v in data.get("advertised_lesson_ids",[]) if str(v).isdigit()}
         self.locked_paths={p.url:rel for p,rel,sel,done in rows}
@@ -711,6 +715,9 @@ class App:
         summary=f"{len(self.pages)} discovered, {len(self.done)} saved; {failed} failures, {deferred} deferred. Inventory scope: {scope}\n"
         if coverage:summary+=coverage+". Counts reflect the observed outline only, not proof of a complete course.\n"
         if self.discovered_input_key and self.discovered_input_key!=self.input_key():summary+="Current discovery settings differ from this inventory.\n"
+        if self.crawl_summaries:
+            recent=self.crawl_summaries[-1]
+            summary+=f"Last pass: {recent.get('reason','unknown')}; deepest observed request: {recent.get('max_depth_observed','unknown')}; depth-filtered link proposals: {recent.get('depth_ignored',0)} (may include duplicates, not a count of missing pages).\n"
         summary+=f"Eligible continuation URLs with current limits: {len(self.failure_seeds())}. Page budget applies to each pass; deferred URLs retain their original link depth. Increase depth to make deeper URLs eligible. A new explicit starting URL begins at depth 0.\n"
         summary+="Unresolved issues are listed below. Recovered attempts, duplicate aliases and navigation-only pages are recorded separately in the exported report. No unresolved issues does not establish full coverage.\n\n"
         win=tk.Toplevel(self.root);win.title("Discovery details");win.geometry("760x420")
@@ -862,8 +869,11 @@ class App:
         except Exception as e:self.status.set(str(e));return
         if retry:
             if not self.compatible_inventory():self.status.set("Address, scope or exclusions changed; start a new discovery.");return
-            if any(not inside(u,scope,self.lecture_aliases) or any(x.casefold() in u.casefold() for x in excluded) for u in extra_seeds):
-                self.status.set("Additional URLs must be inside the existing scope and not excluded.");return
+            try:
+                valid=all(inside(u,scope,self.lecture_aliases) and not excluded_action(u) and not any(x.casefold() in u.casefold() for x in excluded) for u in extra_seeds)
+            except (ValueError,TypeError):valid=False
+            if not valid:
+                self.status.set("Additional URLs must be valid, inside the existing scope and not excluded.");return
             depths=self.frontier()
             depths.update({logical_url(u):0 for u in extra_seeds})
             seeds=list(depths)
@@ -884,7 +894,7 @@ class App:
             return
         if self.compatible_inventory() and self.done and not messagebox.askyesno("Start a new inventory?","This starts a fresh discovery inventory instead of continuing it. Existing downloaded files will not be deleted, but the current selection and inventory may be replaced. Continue / retry pending preserves them.",parent=self.root):return
         self.related_source=None
-        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key;self.lecture_aliases=set();self.advertised_lesson_ids=set();self.visited_requests=set()
+        self.status.set("Discovering pages with Scrapy…");self.pages=[];self.done=set();self.selected=set();self.row_status={};self.discovery_issues=[];self.diagnostics=[];self.operation_errors=[];self.locked_paths=None;self.inventory_key=self.input_key();self.discovered_input_key=self.inventory_key;self.lecture_aliases=set();self.advertised_lesson_ids=set();self.visited_requests=set();self.crawl_summaries=[]
         def work():
             pages,issues=discover(url,scope,ep,lambda s:self.events.put(("status",s)),self.stop_event.is_set,diagnostic=lambda d:self.events.put(("diagnostic",d)),selectors=dict(self.custom_selectors),max_pages=max_pages,max_depth=max_depth,exclude_terms=excluded,include_images=include_images)
             self.events.put(("discovered",pages,issues))
@@ -903,7 +913,7 @@ class App:
                 merged[p.url]=p
                 if key:seen.add(key)
         from .associations import associate_courses
-        self.pages=sort_pages(old[p.url][0] if p.url in old else p for p in associate_courses(merged.values()))
+        self.pages=sort_pages(associate_courses(merged.values()))
         paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
         used={str(x[1]).casefold() for x in old.values()};new_fixed={url:v[1] for url,v in old.items()}
         for p,candidate in zip(self.pages,paths):
@@ -998,6 +1008,9 @@ class App:
                 elif kind=="metadata_picked":self.apply_picked_field(e[1])
                 elif kind=="diagnostic":
                     self.diagnostics.append(e[1])
+                    if e[1].get("event")=="crawler_summary":
+                        stats=e[1].get("stats",{})
+                        self.crawl_summaries.append({"reason":e[1].get("reason"),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"max_depth_observed":stats.get("request_depth_max"),"depth_ignored":stats.get("depth/request_ignored_count",0),"unique_frontier":len(e[1].get("frontier",[]))})
                     if e[1].get("event")=="accepted_request":
                         self.visited_requests.update(logical_url(e[1][k]) for k in ("requested_url","identity") if e[1].get(k))
                     if e[1].get("event")=="curriculum_scope":

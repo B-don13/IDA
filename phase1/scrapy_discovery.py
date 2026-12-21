@@ -136,7 +136,8 @@ class WebsiteSpider(CrawlSpider):
         self.start_urls=[logical_url(url) for url in (seeds or [start])]
         self.known=set(logical_url(url) for url in (known or []))
         self.seed_depths=seed_depths or {}
-        self.depth_frontier={}
+        self.start_url_set=set(self.start_urls)
+        self.proposed_frontier={}
         self.visited_pages=set()
         self.stop_requested=stop_requested or threading.Event()
         self.include_images=bool(include_images)
@@ -151,16 +152,17 @@ class WebsiteSpider(CrawlSpider):
         self.rules=(Rule(LinkExtractor(allow=tuple(allowed),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links",process_request="record_depth_candidate"),)
         super().__init__(*args,**kwargs)
     async def start(self):
-        for url in self.start_urls:
+        for url in sorted(self.start_urls,key=lambda u:self.seed_depths.get(u,0)):
             yield Request(url,dont_filter=True,meta={"depth":self.seed_depths.get(url,0)})
     def record_depth_candidate(self,request,response):
         url=logical_url(request.url)
         depth=response.meta.get("depth",0)+1
         limit=self.crawler.settings.getint("DEPTH_LIMIT")
-        if limit and depth>limit and url not in self.known and url not in self.visited_pages:
-            old=self.depth_frontier.get(url)
+        if url not in self.known and url not in self.visited_pages:
+            old=self.proposed_frontier.get(url)
             if old is None or depth<old["depth"]:
-                self.depth_frontier[url]={"url":url,"depth":depth,"parent":response.url,"status":"deferred","reason":"Depth limit reached"}
+                reason="Depth limit reached" if limit and depth>limit else "Not visited before discovery stopped"
+                self.proposed_frontier[url]={"url":url,"depth":depth,"parent":response.url,"status":"deferred","reason":reason}
         request.meta["ida_parent"]=response.url
         return request
     def normalize_links(self,links):
@@ -172,7 +174,7 @@ class WebsiteSpider(CrawlSpider):
             else:link.url=logical_url(link.url)
         # Follow HTML pages only. Do not navigate download-labelled endpoints
         # that may redirect to attachments inside the owner's Chrome session.
-        return [link for link in links if link.url not in self.known and link.url not in self.visited_pages and link.url not in self.start_urls
+        return [link for link in links if link.url not in self.known and link.url not in self.visited_pages and link.url not in self.start_url_set
                 and inside(link.url,self.scope,self.lecture_aliases)
                 and not excluded_action(link.url)
                 and not is_resource_link(link.url,link.text)]
@@ -224,7 +226,12 @@ def main():
             for u in spider.start_urls:
                 if u not in visited:
                     pending.setdefault(u,{"url":u,"depth":spider.seed_depths.get(u,0),"parent":"","status":"deferred","reason":"Starting URL not visited before discovery stopped"})
-        deferred={u:v for u,v in spider.depth_frontier.items() if u not in visited and u not in spider.visited_pages and u not in spider.known}
+        proposed={u:v for u,v in spider.proposed_frontier.items() if u not in visited and u not in spider.visited_pages and u not in spider.known}
+        deferred={u:v for u,v in proposed.items() if v["reason"]=="Depth limit reached"}
+        if reason!="finished" or stop_requested.is_set():
+            for u,v in proposed.items():
+                if u not in deferred and (u not in pending or v["depth"]<pending[u]["depth"]):
+                    pending[u]=v
         frontier={**deferred,**pending}
         print("IDA_DONE "+json.dumps({"reason":reason,
             "pending_urls":sorted(pending),"frontier":list(frontier.values()),
