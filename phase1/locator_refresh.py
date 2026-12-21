@@ -24,6 +24,23 @@ CLOUDFRONT={"signature","key-pair-id","expires","policy"}
 AZURE={"sig","se","st","sv","sp","sr","spr","sip","srt","ss","skoid","sktid",
        "skt","ske","sks","skv","saoid","suoid","scid"}
 
+def edge_token(value):
+    """Recognize an observed Akamai-style EdgeAuth envelope, not arbitrary tokens."""
+    pairs=[part.partition("=") for part in value.split("~")]
+    if any(not k or not sep or not v for k,sep,v in pairs):return None
+    fields={k:v for k,sep,v in pairs}
+    if len(fields)!=len(pairs) or not {"exp","hmac"}<=fields.keys():return None
+    if not fields["exp"].isdigit() or not re.fullmatch(r"[0-9a-fA-F]{32,128}",fields["hmac"]):return None
+    if "st" in fields and not fields["st"].isdigit():return None
+    return fields
+
+def locator_expired(url,now=None):
+    """Known absolute expiry only; no guessing from other query parameters."""
+    try:tokens=[v for k,v in parse_qsl(urlsplit(url).query,max_num_fields=100) if k=="hdnts"]
+    except ValueError:return False
+    fields=edge_token(tokens[0]) if len(tokens)==1 else None
+    return fields is not None and int(fields["exp"]) <= (time.time() if now is None else now)
+
 def stable_locator(url):
     u=urlsplit(url)
     if u.scheme not in ("http","https") or not u.netloc or u.username or u.password or u.fragment:
@@ -35,6 +52,14 @@ def stable_locator(url):
     elif {"x-goog-signature","x-goog-credential"}<=keys:auth=GOOGLE;family="google"
     elif {"signature","key-pair-id"}<=keys and keys&{"expires","policy"}:auth=CLOUDFRONT;family="cloudfront"
     elif {"sig","sv","se"}<=keys:auth=AZURE;family="azure"
+    elif "hdnts" in keys:
+        tokens=[v for k,v in pairs if k=="hdnts"]
+        fields=edge_token(tokens[0]) if len(tokens)==1 else None
+        if not fields:return None
+        # Preserve ACL, IP and all other non-time/non-signature token fields.
+        immutable=tuple((k,v) for k,v in pairs if k!="hdnts")
+        constraints=tuple(sorted((k,v) for k,v in fields.items() if k not in ("st","exp","hmac")))
+        return (u.scheme,u.netloc,u.path,"edgeauth",immutable,constraints)
     else:return None
     immutable=tuple((k,v) for k,v in pairs if k.lower() not in auth)
     return (u.scheme,u.netloc,u.path,family,immutable)
@@ -42,7 +67,7 @@ def stable_locator(url):
 def choose_fresh_url(original, urls):
     key=stable_locator(original)
     if key is None:return None
-    candidates={url for url in urls if url!=original and stable_locator(url)==key}
+    candidates={url for url in urls if url!=original and stable_locator(url)==key and not locator_expired(url)}
     return next(iter(candidates)) if len(candidates)==1 else None
 
 def authorization_failure(exc):
@@ -58,9 +83,10 @@ def authorization_failure(exc):
         exc=exc.__cause__ or exc.__context__
     return False
 
-def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=2400):
+def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=None):
     """One bounded revisit, no discovery crawl, no speculative link requests."""
     if not stable_locator(resource.url) or not resource.source_page or stopped():return None
+    if wait_ms is None:wait_ms=6500 if resource.kind=="media" else 2400
     page=context.new_page(background=True)
     records=[]
     def observed(response):

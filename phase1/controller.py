@@ -16,7 +16,8 @@ from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream
 from .media_kind import caption_playlist
 from .captions import acquire_captions
-from .locator_refresh import authorization_failure,refresh_from_browser
+from .locator_refresh import authorization_failure,refresh_from_browser,locator_expired,stable_locator
+from .inventory_view import natural_key
 from .streaming import stream_original
 from .file_output import reconcile_original_target,provisional_file_type
 import requests
@@ -35,7 +36,7 @@ def browser_endpoint():
 
 from .scope import default_scope, inside
 
-def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False,lecture_aliases=None):
+def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,max_pages=1000,max_depth=50,diagnostic=lambda d:None,seeds=None,known=None,selectors=None,exclude_terms=None,include_images=False,lecture_aliases=None,seed_depths=None):
     lecture_aliases=set(lecture_aliases or ())
     if not inside(start,scope,lecture_aliases):raise ValueError("Starting page must be within scope")
     if not (1 <= int(max_pages) <= 100000):raise ValueError("Maximum pages must be between 1 and 100,000")
@@ -61,6 +62,9 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         if seeds is not None:
             seed_file=Path(workdir)/"retry-seeds.json";seed_file.write_text(json.dumps(seeds),encoding="utf-8")
             args.extend(["--seed-file",str(seed_file)])
+            depth_file=Path(workdir)/"seed-depths.json"
+            depth_file.write_text(json.dumps({logical_url(u):int(d) for u,d in (seed_depths or {}).items()}),encoding="utf-8")
+            args.extend(["--seed-depths",str(depth_file)])
         if known is not None:
             known_file=Path(workdir)/"already-discovered.json";known_file.write_text(json.dumps(known),encoding="utf-8")
             args.extend(["--known-file",str(known_file)])
@@ -98,9 +102,11 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                         if not inside(p.url,scope,lecture_aliases) or d.xpath('//input[@type="password"]') or not (p.title or p.heading):
                             raise ValueError("Unavailable or unsuitable rendered page")
                         if lesson_route(r["url"]) and not p.wgu:
-                            pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title});continue
+                            pending.append({"url":r["url"],"error":"Textbook lesson metadata incomplete; title="+p.title,"depth":r.get("depth",0)});continue
                         if textbook_route(r["url"]) and not p.wgu:
                             diagnostic({"event":"navigation_only","url":r["url"]})
+                            resolved.update((logical_url(r["url"]),logical_url(r.get("requested_url",r["url"]))))
+                            diagnostic({"event":"accepted_request","requested_url":r.get("requested_url",r["url"]),"identity":p.url})
                             continue
                         for alias in (logical_url(r["url"]),logical_url(r.get("requested_url",r["url"])),p.url):
                             sources[alias]=p
@@ -143,12 +149,12 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
                             # Limits and user interruption are incomplete coverage, not failed resources.
                             issues.append(json.dumps({"status":"deferred","reason":
                                 "Configured page limit reached" if reason=="closespider_pagecount" else "Discovery stopped by user"}))
-                            for address in summary.get("pending_urls", []):
-                                pending.append({"url":address,"status":"deferred",
-                                                "error":"Not visited before discovery stopped"})
                         elif reason!="finished":
                             issues.append("Crawler stopped: "+str(reason))
-                        elif not pages and not pending:
+                        pending.extend(summary.get("frontier",[]))
+                        if summary.get("depth_deferred_count"):
+                            issues.append(json.dumps({"status":"deferred","reason":"Configured depth limit reached","count":summary["depth_deferred_count"]}))
+                        if reason=="finished" and not pages and not pending and not seeds:
                             issues.append("No usable resources were discovered.")
                 except Exception as exc:issues.append(str(exc))
             code=proc.wait()
@@ -160,8 +166,8 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
         elif key not in unresolved or issue.get("status")!="deferred":unresolved[key]=issue
     for issue in unresolved.values():
         if "Discovery stopped by user" in issue.get("error","") or issue.get("status")=="deferred":
-            issue={"url":issue["url"],"status":"deferred",
-                   "reason":"Not visited because discovery was stopped"}
+            issue={**issue,"status":"deferred",
+                   "reason":issue.get("reason","Not visited because discovery was stopped")}
         issues.append(json.dumps(issue,ensure_ascii=False))
     if stopped():
         diagnostic({"event":"discovery_interrupted","deferred":sum(
@@ -181,12 +187,24 @@ def discover(start,scope,endpoint,progress=lambda s:None,stopped=lambda:False,ma
             # metadata while allowing the native adapter to assemble it.
             pages[resource.url]=replace(current,kind="media" if resource.kind=="media" else current.kind,mime_type=resource.mime_type,
                                              download_name=resource.download_name,observed_method="dom_and_response")
+    signed_rows={}
+    for url,p in list(pages.items()):
+        key=stable_locator(url) if p.kind in ("file","media") and p.source_page else None
+        if key is None:continue
+        identity=(p.kind,p.source_page,key)
+        prior=signed_rows.get(identity)
+        if prior is not None:
+            if locator_expired(prior) and not locator_expired(url):
+                pages.pop(prior);signed_rows[identity]=url
+            else:pages.pop(url)
+            diagnostic({"event":"duplicate_signed_locator","source":p.source_page,"kind":p.kind})
+        else:signed_rows[identity]=url
     if not pages:diagnostic({"event":"worker_log","lines":diagnostics})
     diagnostic({"event":"discovery_finished","pages":len(pages),"issues":len(issues),"exit_code":code,"duration_ms":round((time.monotonic()-started)*1000),"mode":"retry" if seeds else "full"})
     return sort_pages(associate_courses(pages.values())),issues
 
 def sort_pages(pages):
-    return sorted(pages,key=lambda p:(p.course.casefold(),int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,p.section.casefold(),p.heading.casefold(),p.url))
+    return sorted(pages,key=lambda p:(natural_key(p.course),int(m[1]) if (m:=re.match(r"Section\s+(\d+)",p.section,re.I)) else 100000,natural_key(p.section),natural_key(p.heading),p.url))
 
 def verify(content,p):
     d=html.fromstring(content)
@@ -246,15 +264,31 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             diagnostic({"event":"existing_file_verified","url":p.url,"path":str(rel)})
                             continue
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
-                    def refresh_locator(err):
-                        if stopped() or not authorization_failure(err):return None
+                    renewed=False
+                    def refresh_locator(err=None):
+                        nonlocal renewed
+                        if renewed or stopped() or (err is not None and not authorization_failure(err)):return None
+                        renewed=True
+                        if not stable_locator(p.url):
+                            diagnostic({"event":"resource_locator_refresh_unavailable","source":p.source_page,"reason":"Unrecognized signed locator"})
+                            return None
                         progress(i,"Checking the original page for a current resource address")
                         try:fresh=refresh_from_browser(context,p,stopped=stopped)
-                        except Exception: return None
+                        except Exception as exc:
+                            diagnostic({"event":"resource_locator_refresh_failed","source":p.source_page,"reason":type(exc).__name__})
+                            return None
                         if fresh:
                             diagnostic({"event":"resource_locator_refreshed","url":p.url,
                                         "source":p.source_page,"method":"verified_source_page"})
+                        else:
+                            diagnostic({"event":"resource_locator_refresh_unavailable","source":p.source_page,"reason":"No unique current equivalent observed on the verified source page"})
                         return fresh
+                    address=p.url
+                    if p.kind in ("file","media") and locator_expired(address):
+                        diagnostic({"event":"resource_locator_expired","source":p.source_page})
+                        address=refresh_locator() or address
+                        if locator_expired(address):
+                            raise ValueError("Signed address expired and no unique current equivalent was observed. Retry with the original page accessible in Chrome.")
                     if p.kind=="media":
                         caption=caption_playlist(p)
                         progress(i,"Assembling subtitle playlist using yt-dlp" if caption else "Acquiring supported non-DRM media using yt-dlp")
@@ -265,7 +299,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             return adapter(address,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
                                 browser_cookies=context.cookies([address]),
                                 http_headers={"Referer":p.source_page} if p.source_page else None)
-                        try:result=download_media(p.url)
+                        try:result=download_media(address)
                         except Exception as err:
                             fresh=refresh_locator(err)
                             if not fresh:raise
@@ -282,7 +316,6 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         provisional=rel
                         def resolve_file(path,mime,disposition):
                             return reconcile_original_target(p,path,mime,disposition,reserved)
-                        address=p.url
                         def download_original(address):
                             return stream_original(address,dest,context.cookies([address]),source_page=p.source_page,
                                                    stopped=stopped,progress=lambda msg:progress(i,msg),

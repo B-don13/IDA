@@ -7,14 +7,17 @@ from threading import Thread
 from html import escape
 from dataclasses import replace
 from pathlib import Path
-import os
+import os, time
 from playwright.sync_api import sync_playwright
 from phase1.metadata import Page
-from phase1.locator_refresh import stable_locator,choose_fresh_url,authorization_failure,refresh_from_browser
+from phase1.locator_refresh import stable_locator,choose_fresh_url,authorization_failure,refresh_from_browser,locator_expired
 
 PAYLOAD=b"%PDF-1.4\nSigned original fixture\n%%EOF"
 def signed(path,signature,part="one"):
     return origin+path+"?part="+part+"&X-Amz-Credential=fixture&X-Amz-Signature="+signature+"&X-Amz-Expires=30"
+def edge(path,expiry,hmac="a"*64,app="fixture",acl="/stream/*"):
+    from urllib.parse import urlencode
+    return origin+path+"?"+urlencode({"app":app,"hdnts":f"st=1~exp={expiry}~acl={acl}~hmac={hmac}"})
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
@@ -31,6 +34,13 @@ class Handler(BaseHTTPRequestHandler):
             # during the bounded source-page revisit.
             import json
             body='<title>Player</title><h1>Player</h1><script>setTimeout(()=>fetch('+json.dumps(signed("/stream.m3u8","fresh"))+'),150)</script>'
+        elif path=="/course/edge":
+            import json
+            body='<title>Edge stream</title><h1>Edge stream</h1><script>setTimeout(()=>fetch('+json.dumps(edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64))+'),150)</script>'
+        elif path=="/stream/edge.m3u8":
+            address=origin+self.path
+            if locator_expired(address):status=403;body=b"Denied"
+            else:body=b"#EXTM3U\n#EXT-X-ENDLIST\n";ctype="application/x-mpegurl"
         elif path=="/course/ambiguous":
             body='<title>Lesson</title><h1>Lesson</h1>'+''.join('<a href="'+escape(signed("/document.pdf",x))+'">PDF</a>' for x in ("fresh","alsofresh"))
         elif path=="/signin":
@@ -58,6 +68,19 @@ try:
     assert choose_fresh_url(old,[fresh.replace("document.pdf","other.pdf")]) is None
     assert stable_locator(origin+"/document.pdf?token=other&id=1") is None
     assert not authorization_failure(RuntimeError("FFmpeg failed to decode"))
+    expired_edge=edge("/stream/edge.m3u8",10)
+    fresh_edge=edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64)
+    assert locator_expired(expired_edge) and not locator_expired(fresh_edge)
+    assert stable_locator(expired_edge)==stable_locator(fresh_edge)
+    assert choose_fresh_url(expired_edge,[fresh_edge])==fresh_edge
+    assert choose_fresh_url(expired_edge,[edge("/stream/edge.m3u8",20,"c"*64)]) is None
+    assert choose_fresh_url(expired_edge,[fresh_edge.replace("app=fixture","app=other")]) is None
+    assert choose_fresh_url(expired_edge,[edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64,acl="/different/*")]) is None
+    assert stable_locator(expired_edge.replace("hmac%3D"+"a"*64,"hmac%3Dinvalid")) is None
+    try:urlopen(expired_edge)
+    except HTTPError as exc:assert exc.code==403
+    else:raise AssertionError("Expired edge fixture was accepted")
+    assert urlopen(fresh_edge).read().startswith(b"#EXTM3U")
     try:urlopen(old)
     except HTTPError as exc:assert authorization_failure(exc)
     else:raise AssertionError("Expired fixture was accepted")
@@ -83,6 +106,11 @@ try:
             assert refresh_from_browser(context,replace(row,source_page=origin+"/course/ambiguous"),wait_ms=250) is None
             stream=replace(row,url=signed("/stream.m3u8","expired"),kind="media",source_page=origin+"/course/player")
             assert refresh_from_browser(context,stream,wait_ms=1500)==signed("/stream.m3u8","fresh")
+            assert not context.pages
+            edge_row=replace(stream,url=expired_edge,source_page=origin+"/course/edge")
+            observed=refresh_from_browser(context,edge_row,wait_ms=1500)
+            assert observed and stable_locator(observed)==stable_locator(expired_edge) and not locator_expired(observed)
+            assert urlopen(observed).read().startswith(b"#EXTM3U")
             assert not context.pages
             assert refresh_from_browser(context,row,stopped=lambda:True) is None
         finally:browser.close()

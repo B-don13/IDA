@@ -50,6 +50,14 @@ def resource_type(page):
         return "Archive"
     return "Other file"
 
+def display_name(page):
+    """Identify observed stream variants without changing acquisition identity or file paths."""
+    name=page.heading or page.title
+    if resource_type(page)=="Stream" and page.parent_heading:
+        role="master manifest" if "master" in PurePosixPath(urlsplit(page.url).path).name.casefold() else "stream"
+        return f"{page.parent_heading} — {role}: {name}"
+    return name
+
 def inventory_group(page):
     """Source group, independent of the chosen output folder and file name."""
     course=(page.course or "").strip()
@@ -62,7 +70,7 @@ def natural_key(value):
 
 def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
                     selected_only=False,group=None,sort_field="",descending=False,
-                    statuses=None):
+                    statuses=None,related_source=None):
     """Stable indexes for the displayed projection, independent of acquisition."""
     phrase=" ".join(str(search or "").casefold().split())
     statuses=statuses or {}
@@ -70,11 +78,12 @@ def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
     ids=[]
     for i,(p,path) in enumerate(zip(pages,paths)):
         kind=resource_type(p)
+        if related_source and (p.source_page or p.url)!=related_source:continue
         if "All types" not in accepted_types and kind not in accepted_types:continue
         if selected_only and i not in selected:continue
         if group and inventory_group(p)!=group:continue
         if phrase:
-            hay=" ".join([p.heading,p.title,p.section,p.course,p.url,str(path),kind]).casefold()
+            hay=" ".join([p.heading,p.title,p.parent_heading,p.section,p.course,p.url,str(path),kind]).casefold()
             if phrase not in hay:continue
         ids.append(i)
     if sort_field:
@@ -84,7 +93,7 @@ def visible_indexes(pages,paths,selected,*,type_filter="All types",search="",
             return {
                 "selected":lambda:("0" if i in selected else "1"),
                 "type":lambda:resource_type(p).casefold(),
-                "heading":lambda:(p.heading or p.title).casefold(),
+                "heading":lambda:display_name(p).casefold(),
                 "path":lambda:str(path).casefold(),
                 "status":lambda:statuses.get(i,"Ready").casefold(),
             }.get(sort_field,lambda:"")()

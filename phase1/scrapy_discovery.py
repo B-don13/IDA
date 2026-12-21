@@ -8,7 +8,7 @@ import argparse, asyncio, json, os, re, sys, threading, time
 from urllib.parse import urlsplit
 from scrapy import signals
 from scrapy.crawler import CrawlerProcess
-from scrapy.http import HtmlResponse
+from scrapy.http import HtmlResponse, Request
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
 from scrapy.exceptions import IgnoreRequest, CloseSpider
@@ -49,7 +49,7 @@ class ExistingBrowserMiddleware:
         if retry is not None:
             print("IDA_RETRY "+json.dumps({"url":request.url,"error":str(exception)[:700]}),flush=True)
         if retry is None:
-            print("IDA_ISSUE "+json.dumps({"url":request.url,"error":str(exception)[:1200]}),flush=True)
+            print("IDA_ISSUE "+json.dumps({"url":request.url,"error":str(exception)[:1200],"depth":request.meta.get("depth",0)}),flush=True)
         return retry
     def render(self,request):
         # One Playwright connection per discovery, on its own subprocess-capable loop.
@@ -114,7 +114,7 @@ class ExistingBrowserMiddleware:
             print("IDA_TIMING "+json.dumps({"event":"page_rendered","url":request.url,"resolved_url":page.url,"duration_ms":round((time.monotonic()-started)*1000)}),flush=True)
             return HtmlResponse(url=logical_url(page.url),status=response.status,body=content.encode("utf-8"),encoding="utf-8",request=request)
         except Exception as exc:
-            print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
+            print("IDA_ATTEMPT "+json.dumps({"url":request.url,"error":f"{type(exc).__name__}: {str(exc)[:1200]}","depth":request.meta.get("depth",0),"observed_url":page.url,"observed_title":(await page.title()) if not page.is_closed() else ""}),flush=True)
             raise
         finally:
             page.remove_listener("response",on_response)  # No leakage to the next reused tab navigation.
@@ -132,9 +132,12 @@ class ExistingBrowserMiddleware:
 
 class WebsiteSpider(CrawlSpider):
     name="ida_discovery"
-    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,include_images=False,lecture_aliases=None,*args,**kwargs):
+    def __init__(self,start,scope,stop_requested=None,seeds=None,known=None,exclude_terms=None,include_images=False,lecture_aliases=None,seed_depths=None,*args,**kwargs):
         self.start_urls=[logical_url(url) for url in (seeds or [start])]
         self.known=set(logical_url(url) for url in (known or []))
+        self.seed_depths=seed_depths or {}
+        self.depth_frontier={}
+        self.visited_pages=set()
         self.stop_requested=stop_requested or threading.Event()
         self.include_images=bool(include_images)
         self.scope=scope
@@ -145,8 +148,21 @@ class WebsiteSpider(CrawlSpider):
         allowed=[scope_pattern(scope)]
         alias_pattern=course_alias_pattern(scope)
         if alias_pattern:allowed.append(alias_pattern)
-        self.rules=(Rule(LinkExtractor(allow=tuple(allowed),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links"),)
+        self.rules=(Rule(LinkExtractor(allow=tuple(allowed),deny=tuple("(?i)"+re.escape(s) for s in self.exclude_terms)),callback="page_record",follow=True,errback="page_error",process_links="normalize_links",process_request="record_depth_candidate"),)
         super().__init__(*args,**kwargs)
+    async def start(self):
+        for url in self.start_urls:
+            yield Request(url,dont_filter=True,meta={"depth":self.seed_depths.get(url,0)})
+    def record_depth_candidate(self,request,response):
+        url=logical_url(request.url)
+        depth=response.meta.get("depth",0)+1
+        limit=self.crawler.settings.getint("DEPTH_LIMIT")
+        if limit and depth>limit and url not in self.known and url not in self.visited_pages:
+            old=self.depth_frontier.get(url)
+            if old is None or depth<old["depth"]:
+                self.depth_frontier[url]={"url":url,"depth":depth,"parent":response.url,"status":"deferred","reason":"Depth limit reached"}
+        request.meta["ida_parent"]=response.url
+        return request
     def normalize_links(self,links):
         for link in links:
             from urllib.parse import urlsplit,urlunsplit
@@ -156,7 +172,7 @@ class WebsiteSpider(CrawlSpider):
             else:link.url=logical_url(link.url)
         # Follow HTML pages only. Do not navigate download-labelled endpoints
         # that may redirect to attachments inside the owner's Chrome session.
-        return [link for link in links if link.url not in self.known and link.url not in self.start_urls
+        return [link for link in links if link.url not in self.known and link.url not in self.visited_pages and link.url not in self.start_urls
                 and inside(link.url,self.scope,self.lecture_aliases)
                 and not excluded_action(link.url)
                 and not is_resource_link(link.url,link.text)]
@@ -164,6 +180,7 @@ class WebsiteSpider(CrawlSpider):
         return self.page_record(response)
     def page_record(self,response):
         if self.stop_requested.is_set():raise CloseSpider("ida_stopped")
+        self.visited_pages.update((logical_url(response.url),logical_url(response.request.url)))
         aliases=observed_course_aliases(response.text,response.url,self.scope,self.lecture_aliases)
         new=aliases-self.lecture_aliases
         self.lecture_aliases.update(new)
@@ -172,33 +189,46 @@ class WebsiteSpider(CrawlSpider):
         if new or new_ids:
             self.advertised_lesson_ids.update(new_ids)
             print("IDA_CURRICULUM "+json.dumps({"url":response.url,"aliases":sorted(new),"lesson_ids":sorted(new_ids,key=int)}),flush=True)
-        yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"html":response.text,"navigation_actions":response.meta.get("ida_navigation_actions",[])}
+        yield {"url":response.url,"requested_url":response.request.url,"status":response.status,"depth":response.meta.get("depth",0),"html":response.text,"navigation_actions":response.meta.get("ida_navigation_actions",[])}
     def page_error(self,failure):
-        print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value)}),flush=True)
+        print("IDA_ISSUE "+json.dumps({"url":failure.request.url,"error":str(failure.value),"depth":failure.request.meta.get("depth",0)}),flush=True)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--known-file");p.add_argument("--exclude-file");p.add_argument("--include-images",action="store_true");p.add_argument("--lecture-aliases");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("start");p.add_argument("scope");p.add_argument("endpoint");p.add_argument("--max-pages",type=int,default=1000);p.add_argument("--max-depth",type=int,default=50);p.add_argument("--seed-file");p.add_argument("--seed-depths");p.add_argument("--known-file");p.add_argument("--exclude-file");p.add_argument("--include-images",action="store_true");p.add_argument("--lecture-aliases");args=p.parse_args()
     # Each invocation uses a fresh Scrapy process and native queue.
     settings={"IDA_BROWSER_ENDPOINT":args.endpoint,"IDA_SCOPE":args.scope,
               "DOWNLOADER_MIDDLEWARES":{"phase1.scrapy_discovery.ExistingBrowserMiddleware":50},
               "REQUEST_FINGERPRINTER_CLASS":"phase1.scrapy_discovery.RouteFingerprinter",
               "CONCURRENT_REQUESTS":1,"CONCURRENT_REQUESTS_PER_DOMAIN":1,
               "LOG_ENABLED":True,"LOG_LEVEL":"INFO","ROBOTSTXT_OBEY":False,"COOKIES_ENABLED":False,
-              "DEPTH_LIMIT":args.max_depth,"CLOSESPIDER_PAGECOUNT":args.max_pages,
+              "DEPTH_LIMIT":args.max_depth,"DEPTH_PRIORITY":1,
+              "SCHEDULER_DISK_QUEUE":"scrapy.squeues.PickleFifoDiskQueue",
+              "SCHEDULER_MEMORY_QUEUE":"scrapy.squeues.FifoMemoryQueue",
+              "CLOSESPIDER_PAGECOUNT":args.max_pages,
               "RETRY_TIMES":1,"TELNETCONSOLE_ENABLED":False}
     process=CrawlerProcess(settings)
     crawler=process.create_crawler(WebsiteSpider)
     def item_scraped(item,response,spider):
         print("IDA_PAGE "+json.dumps(dict(item)),flush=True)
-    scheduled=set()
+    scheduled={}
     visited=set()
     def request_scheduled(request,spider):
-        scheduled.add(logical_url(request.url))
+        url=logical_url(request.url)
+        item={"url":url,"depth":request.meta.get("depth",0),"parent":request.meta.get("ida_parent",""),"status":"deferred","reason":"Not visited before discovery stopped"}
+        if url not in scheduled or item["depth"]<scheduled[url]["depth"]:scheduled[url]=item
     def response_received(response,request,spider):
         visited.add(logical_url(request.url))
     def spider_closed(spider,reason):
+        pending={u:v for u,v in scheduled.items() if u not in visited} if reason!="finished" or stop_requested.is_set() else {}
+        if reason!="finished" or stop_requested.is_set():
+            for u in spider.start_urls:
+                if u not in visited:
+                    pending.setdefault(u,{"url":u,"depth":spider.seed_depths.get(u,0),"parent":"","status":"deferred","reason":"Starting URL not visited before discovery stopped"})
+        deferred={u:v for u,v in spider.depth_frontier.items() if u not in visited and u not in spider.visited_pages and u not in spider.known}
+        frontier={**deferred,**pending}
         print("IDA_DONE "+json.dumps({"reason":reason,
-            "pending_urls":sorted(scheduled-visited) if reason!="finished" or stop_requested.is_set() else [],
+            "pending_urls":sorted(pending),"frontier":list(frontier.values()),
+            "depth_deferred_count":len(deferred),
             "stats":{k:v for k,v in spider.crawler.stats.get_stats().items() if isinstance(v,(str,int,float,bool))}}),flush=True)
     crawler.signals.connect(item_scraped,signal=signals.item_scraped,weak=False)
     crawler.signals.connect(spider_closed,signal=signals.spider_closed,weak=False)
@@ -216,10 +246,11 @@ def main():
         except (OSError,ValueError):pass
     threading.Thread(target=stop_listener,daemon=True).start()
     seeds=json.loads(open(args.seed_file,encoding="utf-8").read()) if args.seed_file else None
+    depths=json.loads(open(args.seed_depths,encoding="utf-8").read()) if args.seed_depths else None
     known=json.loads(open(args.known_file,encoding="utf-8").read()) if args.known_file else None
     excluded=json.loads(open(args.exclude_file,encoding="utf-8").read()) if args.exclude_file else None
     aliases=json.loads(open(args.lecture_aliases,encoding="utf-8").read()) if args.lecture_aliases else None
-    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images,lecture_aliases=aliases)
+    process.crawl(crawler,start=args.start,scope=args.scope,stop_requested=stop_requested,seeds=seeds,known=known,exclude_terms=excluded,include_images=args.include_images,lecture_aliases=aliases,seed_depths=depths)
     process.start()
 if __name__=="__main__":main()
 

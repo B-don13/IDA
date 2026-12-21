@@ -22,6 +22,8 @@ extensionless_requests=0
 signed_generation="old"
 signed_requests=0
 dynamic_forbidden_requests=0
+continuation_requests={}
+edge_fresh=False
 def section_path(i): return f"/learning/course/fictional/block-v1:Fictional+Course+v01+type@sequential+block@section-{i}"
 def path(i): return section_path((i-1)//2+1)+f"/block-v1:Fictional+Course+v01+type@vertical+block@unit-{i}"
 EXPECTED={path(i):i for i in range(1,N+1)}
@@ -73,6 +75,22 @@ class Handler(BaseHTTPRequestHandler):
                 outline+='</ul></div>'
             outline+='</div>'
             return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1>'+outline+f'<h2 class="section-title">Lesson {i}</h2><p>Lesson content</p><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
+        if p.startswith("/continue/"):
+            continuation_requests[p]=continuation_requests.get(p,0)+1
+            links={"/continue/start":"/continue/one","/continue/one":"/continue/two","/continue/two":"/continue/three","/continue/three":"/continue/start","/continue/extra":"/continue/three"}
+            if p not in links:return self.send(404,"Unknown")
+            name={"/continue/start":"Lesson 1","/continue/one":"Lesson 2","/continue/two":"Lesson 10","/continue/three":"Lesson 11","/continue/extra":"Lesson 20"}[p]
+            return self.send(200,f'<title>{name}</title><h1>{name}</h1><a href="{links[p]}">Next lesson</a>')
+        if p=="/public/edge-source":
+            from urllib.parse import urlencode
+            expiry=int(time.time())+3600 if edge_fresh else 10
+            signature=("b" if edge_fresh else "a")*64
+            address=origin+"/public/hls/edge.m3u8?"+urlencode({"app":"fixture","hdnts":f"st=1~exp={expiry}~hmac={signature}"})
+            return self.send(200,'<title>Signed stream</title><h1>Signed stream</h1><a href="'+html.escape(address)+'" download>Stream</a>')
+        if p=="/public/hls/edge.m3u8":
+            from phase1.locator_refresh import locator_expired
+            if locator_expired(origin+self.path):return self.send(403,"Expired")
+            return self.send(200,(ROOT/"media-fixture"/"hls"/"index.m3u8").read_bytes(),"application/vnd.apple.mpegurl")
         if p=="/public/signed-source":
             from html import escape
             url=origin+"/public/signed.pdf?part=one&X-Amz-Credential=fixture&X-Amz-Signature="+signed_generation+"&X-Amz-Expires=30"
@@ -714,8 +732,11 @@ try:
         assert app.report_data()["discovered_with"]["max_pages"]==capped
         assert not app.report_data()["inventory_matches_input"]
         assert app.report_data()["course_coverage"]==capped_coverage
-        # Fresh scan with a sufficient budget gives the independently enumerated curriculum.
-        app.discover_btn.invoke();pump(120)
+        # Continue from the existing cap frontier with a sufficient budget.
+        old_inventory={p.url:str(rel) for p,rel in zip(app.pages,app.paths)}
+        app.retry_discover_btn.invoke();pump(120)
+        assert all(old_inventory[p.url]==str(rel) for p,rel in zip(app.pages,app.paths) if p.url in old_inventory)
+        assert len(app.pages)==7 and app.report_data()["discovered_with"]["max_pages"]=="100"
         assert {p.url for p in app.pages}=={origin+"/courses/enrolled/417695"}|{origin+f"/courses/417695/lectures/{i}" for i in range(1,7)}
         assert all(p.course=="Example Curriculum" for p in app.pages)
         assert all(p.section==f"Section {1 if int(p.url.rsplit('/',1)[1])<=3 else 2}" for p in app.pages if "/lectures/" in p.url)
@@ -767,6 +788,71 @@ try:
         except Exception as exc:record("naming_screenshot_unavailable",str(exc))
         finally:window.destroy();root.update()
         record("expanded_inventory",{"table_height":app.tree.winfo_height(),"settings_toggle":True})
+        # Native depth frontier, absolute-depth continuation, retained checked
+        # selection, a genuinely saved receipt, additional explicit in-scope seed.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/continue/start");app.scope.set(origin+"/continue/")
+        app.destination.set(str(ROOT/"continuation"));app.max_depth.set("1")
+        root.update();app.discover_btn.invoke();pump(120)
+        assert {p.heading for p in app.pages}=={"Lesson 1","Lesson 2"}
+        assert any(json.loads(x).get("depth")==2 for x in app.discovery_issues)
+        assert not app.failure_seeds()
+        row=next(i for i,p in enumerate(app.pages) if p.heading=="Lesson 1")
+        root.update()
+        box=app.tree.bbox(str(row),"#0");assert box
+        x,y,w,h=box;app.tree.event_generate("<Button-1>",x=x+10,y=y+h//2);root.update()
+        assert app.selected=={row} and app.tree.item(str(row),"image")
+        app.acquire_btn.invoke();pump(90)
+        assert row in app.done
+        old_file=ROOT/"continuation"/app.paths[row];old_bytes=old_file.read_bytes()
+        receipt=(ROOT/"continuation"/"IDA-acquisition-receipt.json").read_bytes()
+        app.max_depth.set("2");root.update()
+        assert app.failure_seeds()==[origin+"/continue/two"]
+        prior_requests=continuation_requests.copy()
+        app.retry_discover_btn.invoke();pump(120)
+        assert {p.heading for p in app.pages}=={"Lesson 1","Lesson 2","Lesson 10"}
+        assert continuation_requests["/continue/start"]==prior_requests["/continue/start"]
+        assert continuation_requests["/continue/one"]==prior_requests["/continue/one"]
+        assert any(json.loads(x).get("depth")==3 for x in app.discovery_issues)
+        assert len(app.selected)==1 and len(app.done)==1
+        assert old_file.read_bytes()==old_bytes and (ROOT/"continuation"/"IDA-acquisition-receipt.json").read_bytes()==receipt
+        app.load_session(ROOT/"continuation"/SESSION_NAME)
+        assert len(app.done)==1 and len(app.selected)==1
+        app.max_depth.set("3");root.update()
+        app.retry_discover_btn.invoke();pump(120)
+        assert [p.heading for p in app.pages]==["Lesson 1","Lesson 2","Lesson 10","Lesson 11"]
+        assert not app.discovery_issues
+        app.start_discover(True,extra_seeds=[origin+"/outside/forbidden"])
+        assert not app.active
+        app.start_discover(True,extra_seeds=[origin+"/continue/extra"]);pump(120)
+        assert [p.heading for p in app.pages]==["Lesson 1","Lesson 2","Lesson 10","Lesson 11","Lesson 20"]
+        assert len(app.selected)==len(app.done)==1
+        assert old_file.read_bytes()==old_bytes
+        record("depth_continuation",{"absolute_depth":True,"saved_and_checked_rows_retained":True,"saved_receipt_unchanged":True,"additional_seed":True,"scope_rejected":True,"numeric_order":True,"no_old_page_recrawl":True})
+        try:
+            from PIL import ImageGrab
+            root.update();x,y=root.winfo_rootx(),root.winfo_rooty()
+            ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"continuation_checkboxes.png")
+        except Exception as exc:record("continuation_screenshot_unavailable",str(exc))
+        # Provider-issued edge token renewal plus actual native assembly and decode.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(origin+"/public/edge-source");app.scope.set(origin+"/public/edge-source")
+        app.destination.set(str(ROOT/"edge-stream"));root.update()
+        app.discover_btn.invoke();pump(120)
+        row=next(i for i,p in enumerate(app.pages) if p.kind=="media")
+        old_url=app.pages[row].url
+        edge_fresh=True
+        app.selected={row};app.refresh();app.acquire_btn.invoke();pump(120)
+        assert row in app.done,app.row_status
+        assert app.pages[row].url==old_url
+        assert any(e["event"]=="resource_locator_expired" for e in app.diagnostics)
+        assert any(e["event"]=="resource_locator_refreshed" for e in app.diagnostics)
+        saved=ROOT/"edge-stream"/app.paths[row]
+        decoded=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-i",str(saved),"-f","null",os.devnull],capture_output=True,text=True)
+        assert saved.stat().st_size>100 and decoded.returncode==0 and "Audio:" in decoded.stderr
+        record("edge_signed_stream",{"renewed_from_original_source":True,"original_receipt_identity":True,"decoded":True,"bytes":saved.stat().st_size})
         # Validate selected SPA-state captures and the reproduced additive
         # disclosure with the actual native SingleFile extension, not HTML mocks.
         root.destroy();root=tk.Tk();app=App(root)
