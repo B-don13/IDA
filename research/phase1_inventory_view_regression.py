@@ -1,7 +1,7 @@
 """Fast pure checks for the IDA discovery inventory view without any network."""
 from pathlib import PurePosixPath
 from phase1.metadata import Page
-from phase1.inventory_view import FILTER_TYPES,resource_type,visible_indexes,inventory_group
+from phase1.inventory_view import FILTER_TYPES,resource_type,visible_indexes,inventory_group,display_name,natural_key
 
 base="https://courses.example.test/"
 html=Page(base+"course/lesson","Lesson 1","Lesson 1","Getting Started","Python",False,kind="html")
@@ -43,6 +43,13 @@ assert resource_type(Page(base+"download.php", "Video","Video","","",False,kind=
 assert visible_indexes(pages,paths,set(),sort_field="heading")[0] in range(len(pages))
 assert set(visible_indexes(pages,paths,set(),sort_field="heading",descending=True))==set(all_ids)
 assert visible_indexes(pages,paths,set(),type_filter="Video",search="lesson 1")==[1]
+from dataclasses import replace
+related_stream=replace(stream,source_page=html.url,parent_heading=html.heading)
+related_pages=[html,video,other,subtitle,related_stream]
+assert display_name(related_stream).startswith("Lesson 1 — master manifest:")
+assert visible_indexes(related_pages,paths[:5],set(),related_source=html.url)==[0,1,4]
+assert visible_indexes(related_pages,paths[:5],set(),search="lesson 1",type_filter="Stream")==[4]
+assert sorted(["Lesson 10","Lesson 1","Lesson 2"],key=natural_key)==["Lesson 1","Lesson 2","Lesson 10"]
 
 # 1,700 resources: views are projections of stable inventory identities,
 # and changing type/search/sort cannot mutate saved selections or source rows.

@@ -77,11 +77,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,f'<html><title>Lesson {i}</title><h1>Lesson {i}</h1>'+outline+f'<h2 class="section-title">Lesson {i}</h2><p>Lesson content</p><a href="/courses/enrolled/417695">Curriculum</a><a href="/courses/417696/lectures/1">Another course</a></html>')
         if p.startswith("/continue/"):
             continuation_requests[p]=continuation_requests.get(p,0)+1
-            links={"/continue/start":"/continue/one","/continue/one":"/continue/two","/continue/two":"/continue/three","/continue/three":"/continue/start","/continue/extra":"/continue/three"}
+            links={"/continue/start":"/continue/one","/continue/one":"/continue/two","/continue/two":"/continue/three","/continue/three":"/continue/start","/continue/extra":"/continue/three","/continue/0-collision":"/continue/start"}
             if p not in links:return self.send(404,"Unknown")
-            name={"/continue/start":"Lesson 1","/continue/one":"Lesson 2","/continue/two":"Lesson 10","/continue/three":"Lesson 11","/continue/extra":"Lesson 20"}[p]
+            name={"/continue/start":"Lesson 1","/continue/one":"Lesson 2","/continue/two":"Lesson 10","/continue/three":"Lesson 11","/continue/extra":"Lesson 20","/continue/0-collision":"Lesson 2"}[p]
             return self.send(200,f'<title>{name}</title><h1>{name}</h1><a href="{links[p]}">Next lesson</a>')
         if p=="/public/edge-source":
+            if "fixture_session=authorized" not in self.headers.get("Cookie",""):
+                return self.send(302,"",headers=(("Location","/signin"),))
             from urllib.parse import urlencode
             expiry=int(time.time())+3600 if edge_fresh else 10
             signature=("b" if edge_fresh else "a")*64
@@ -829,6 +831,16 @@ try:
         assert [p.heading for p in app.pages]==["Lesson 1","Lesson 2","Lesson 10","Lesson 11","Lesson 20"]
         assert len(app.selected)==len(app.done)==1
         assert old_file.read_bytes()==old_bytes
+        # Reopening a Windows inventory with duplicate planned titles must
+        # allocate a distinct path even if the new URL sorts before the old row.
+        app.load_session(ROOT/"continuation"/SESSION_NAME);root.update()
+        prior_paths={p.url:rel.as_posix() for p,rel in zip(app.pages,app.paths)}
+        app.start_discover(True,extra_seeds=[origin+"/continue/0-collision"]);pump(120)
+        assert len(app.pages)==6
+        assert all(prior_paths[p.url]==rel.as_posix() for p,rel in zip(app.pages,app.paths) if p.url in prior_paths)
+        assert len({rel.as_posix().casefold() for rel in app.paths})==6
+        assert old_file.read_bytes()==old_bytes and (ROOT/"continuation"/"IDA-acquisition-receipt.json").read_bytes()==receipt
+        record("restored_path_collision",{"new_duplicate_heading_distinct_path":True,"old_paths_and_receipt_retained":True})
         record("depth_continuation",{"absolute_depth":True,"saved_and_checked_rows_retained":True,"saved_receipt_unchanged":True,"additional_seed":True,"scope_rejected":True,"numeric_order":True,"no_old_page_recrawl":True})
         try:
             from PIL import ImageGrab

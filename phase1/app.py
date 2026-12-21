@@ -533,7 +533,7 @@ class App:
     def report_data(self):
         keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
         discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
-        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"crawl_summaries":self.crawl_summaries,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"crawl_summaries":self.crawl_summaries,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key is not None and self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -590,7 +590,7 @@ class App:
         self.crawl_summaries=list(data.get("crawl_summaries",[]))
         self.lecture_aliases=set(data.get("lecture_aliases",[]))
         self.advertised_lesson_ids={str(v) for v in data.get("advertised_lesson_ids",[]) if str(v).isdigit()}
-        self.locked_paths={p.url:rel for p,rel,sel,done in rows}
+        self.locked_paths={p.url:PurePosixPath(rel.as_posix()) for p,rel,sel,done in rows}
         self.selected={i for i,(p,rel,sel,done) in enumerate(rows) if sel}
         self.done={i for i,(p,rel,sel,done) in enumerate(rows) if done}
         self.row_status={i:("Already saved (receipt verified)" if i in self.done else "Ready") for i in range(len(rows))}
@@ -780,14 +780,14 @@ class App:
         # Migrate unsaved legacy caption paths to their true .vtt format;
         # preserve already verified receipt paths, and never collide with
         # any other locked or planned output.
-        used={str(path).casefold() for path in self.paths}
+        used={path.as_posix().casefold() for path in self.paths}
         for i,p in enumerate(self.pages):
             if i not in self.done and caption_playlist(p) and self.paths[i].suffix.lower()!=".vtt":
-                used.discard(str(self.paths[i]).casefold())
+                used.discard(self.paths[i].as_posix().casefold())
                 base=planned[i];actual=base;n=2
-                while str(actual).casefold() in used:
+                while actual.as_posix().casefold() in used:
                     actual=base.with_name(f"{base.stem} ({n}){base.suffix}");n+=1
-                used.add(str(actual).casefold());self.paths[i]=actual
+                used.add(actual.as_posix().casefold());self.paths[i]=actual
                 if self.locked_paths is not None:self.locked_paths[p.url]=actual
         if hasattr(self,"group_box"):
             groups=sorted({inventory_group(p) for p in self.pages},key=natural_key)
@@ -914,14 +914,18 @@ class App:
                 if key:seen.add(key)
         from .associations import associate_courses
         self.pages=sort_pages(associate_courses(merged.values()))
-        paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
-        used={str(x[1]).casefold() for x in old.values()};new_fixed={url:v[1] for url,v in old.items()}
+        try:
+            paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading",filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
+        except ValueError as exc:
+            self.operation_errors.append("Continuation naming preview: "+str(exc))
+            paths=plan_paths(self.pages,section_folders=self.section_folders.get(),use_heading=self.name_mode.get()=="Heading")
+        used={x[1].as_posix().casefold() for x in old.values()};new_fixed={url:PurePosixPath(v[1].as_posix()) for url,v in old.items()}
         for p,candidate in zip(self.pages,paths):
             if p.url in new_fixed:continue
             target=candidate;n=2
-            while str(target).casefold() in used:
+            while target.as_posix().casefold() in used:
                 target=candidate.with_name(f"{candidate.stem} ({n}){candidate.suffix}");n+=1
-            new_fixed[p.url]=target;used.add(str(target).casefold())
+            new_fixed[p.url]=target;used.add(target.as_posix().casefold())
         self.locked_paths=new_fixed
         self.done={i for i,p in enumerate(self.pages) if p.url in old and old[p.url][3]}
         # Recovery must not silently select newly found resources.
