@@ -421,7 +421,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         page.goto(marker)
                         tab_id=bridge.evaluate("url=>window.idaTabId(url)",marker)
                     if hash_route(p.url):page.goto("about:blank")
-                    page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
+                    response=page.goto(p.url,wait_until="domcontentloaded",timeout=45000)
                     snapshot=wait_sync(page,p.url)
                     if p.navigation_actions:
                         snapshot=replay_sync(page,p.navigation_actions,stopped=stopped)
@@ -430,7 +430,22 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     if not inside(page.url,default_scope(p.url)):raise RuntimeError("Redirected outside course/site")
                     current=extract(snapshot,page.url)
                     if p.wgu and not current.wgu:raise ValueError("Rendered textbook metadata incomplete before capture")
-                    if current.url!=p.url or current.heading!=p.heading or current.title!=p.title:
+                    verification_page=p
+                    if p.observed_method=="textbook_link":
+                        # A local HTML anchor supplies a description, not verified
+                        # remote title metadata. Validate the ordinary rendered
+                        # response against its actual identity at acquisition time.
+                        from .scope import access_problem
+                        problem=access_problem(p.url,page.url,response.status if response else None,
+                            bool(page.locator("input[type=password]").count()))
+                        if problem:raise ValueError(problem)
+                        if response is None or not response.ok:
+                            raise ValueError("Linked page did not return a successful browser response.")
+                        if not inside(current.url,default_scope(p.url)) or not current.heading:
+                            raise ValueError("Linked page identity or rendered content could not be verified.")
+                        verification_page=current
+                        diagnostic({"event":"textbook_link_rendered","requested_url":p.url,"observed_url":current.url})
+                    elif current.url!=p.url or current.heading!=p.heading or current.title!=p.title:
                         raise ValueError(f"Rendered page changed since discovery: expected {p.heading!r}, observed {current.heading!r}; rediscover if the change persists")
                     progress(i,"SingleFile capturing (approve permission in Chrome if prompted)")
                     bridge.evaluate("([tabId,id])=>{window.idaCapture(tabId,id);}",[tab_id,sf_id])
@@ -444,7 +459,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                     if not receipt["ok"]:raise RuntimeError(receipt["error"])
                     content=receipt["value"]["content"]
                     diagnostic({"event":"singlefile_returned","url":p.url,"bytes":len(content.encode("utf-8")),"heading":extract(content,p.url).heading})
-                    verify(content,p)
+                    verify(content,verification_page)
                     dest.parent.mkdir(parents=True,exist_ok=True)
                     # Stage verified bytes, then move without overwriting any existing file.
                     fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)

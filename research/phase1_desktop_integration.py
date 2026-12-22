@@ -969,6 +969,47 @@ try:
         assert any(e.get("event")=="dynamic_navigation_replayed" for e in app.diagnostics)
         assert dynamic_forbidden_requests==0
         record("dynamic_navigation_and_offline_capture",{"expected":5,"saved":len(app.done),"actual":actual_dynamic,"disclosure_replayed":True})
+        # Actual textbook workspace, browser-authenticated original and rendered
+        # link whose label differs from its destination heading, portable export.
+        from phase1.textbook_app import TextbookApp
+        from phase1.textbook import export_book
+        from phase1.session import NAME as STATE_NAME
+        from shutil import move
+        bookroot=ROOT/"textbook-source";bookroot.mkdir(exist_ok=True)
+        bookfile=bookroot/"index.html"
+        bookfile.write_text(f"""<!doctype html><title>Generated textbook</title><h1>Chapter 1</h1>
+        <a id="pdf" href="{origin+PDF_PATH}">Source handout</a>
+        <h2>Chapter 2</h2><a href="{origin+PDF_PATH}">Repeated handout</a>
+        <a id="page" href="{origin}/dynamic/guide">Different link label</a>
+        <a id="missing" href="{origin}/missing.pdf">Unavailable</a>
+        <button id="show" onclick="document.getElementById('answer').hidden=false">Reveal</button>
+        <p id="answer" hidden>Interactive textbook answer</p>""",encoding="utf-8")
+        original=bookfile.read_bytes()
+        root.destroy();root=tk.Tk();app=TextbookApp(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        app.url.set(str(bookfile));app.destination.set(str(ROOT/"textbook-acquired"));root.update()
+        app.discover_btn.invoke();pump(40)
+        assert len(app.pages)==3 and len(app.book["references"])==4,app.status.get()
+        app.selected={i for i,p in enumerate(app.pages) if not p.url.endswith("missing.pdf")}
+        app.refresh();app.acquire_btn.invoke();pump(180)
+        assert len(app.done)==2,app.row_status
+        pdfrow=next(i for i,p in enumerate(app.pages) if p.url.endswith("handout.pdf"))
+        assert (ROOT/"textbook-acquired"/app.paths[pdfrow]).read_bytes()==PDF_BYTES
+        assert any(e.get("event")=="textbook_link_rendered" for e in app.diagnostics)
+        saved_before={p.url:str(app.paths[i]) for i,p in enumerate(app.pages) if i in app.done}
+        app.load_session(ROOT/"textbook-acquired"/STATE_NAME);root.update()
+        assert len(app.done)==2 and saved_before=={p.url:str(app.paths[i]) for i,p in enumerate(app.pages) if i in app.done}
+        app.start_discover(True);pump(40)
+        assert len(app.done)==2
+        pack,count=export_book(app.book,app.pages,app.paths,ROOT/"textbook-acquired",ROOT/"textbook-package")
+        assert count==3 and bookfile.read_bytes()==original
+        relocated=ROOT/"textbook-relocated";move(str(pack),str(relocated))
+        offline=ctx.new_page();offline.goto((relocated/"Textbook/index.html").as_uri())
+        offline.locator("#show").click();assert offline.locator("#answer").is_visible()
+        href=offline.locator("#page").get_attribute("href");assert href.startswith("../Resources/")
+        offline.locator("#page").click();assert offline.url.startswith("file:")
+        offline.close()
+        record("textbook_acquisition_offline",{"unique_resources":3,"references":4,"authenticated_pdf_exact":True,"rendered_link":True,"local_replacements":count,"receipt_resume":True,"rescan_preserved":True,"relocated_interaction":True,"original_unchanged":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
     record("error",{"type":type(e).__name__,"message":str(e)[:2000]});raise

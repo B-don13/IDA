@@ -57,6 +57,8 @@ class App:
         ttk.Label(self.header,text="Information Discovery & Acquisition",style="Heading.TLabel").pack(side="left")
         self.settings_button=ttk.Button(self.header,text="Hide settings",command=self.toggle_settings)
         self.settings_button.pack(side="right")
+        if not getattr(self,"is_textbook",False):
+            ttk.Button(self.header,text="HTML textbook…",command=self.open_textbook).pack(side="right",padx=6)
         ttk.Button(self.header,text="Naming preview",command=self.show_template_help).pack(side="right",padx=6)
         self.setup=ttk.Frame(body);self.setup.pack(fill="x",after=self.header)
         form=ttk.Frame(self.setup);form.pack(fill="x");form.columnconfigure(1,weight=1)
@@ -172,6 +174,12 @@ class App:
         self.search_text.trace_add("write",lambda *_:self.refresh())
         self.root.protocol("WM_DELETE_WINDOW",self.close_window)
         self.poll_id=self.root.after(100,self.poll);self.root.bind("<Destroy>",self.cancel_poll,add="+");self.refresh()
+    def open_textbook(self,from_path=None):
+        if self.active:return
+        from .textbook_app import TextbookApp
+        window=tk.Toplevel(self.root);book=TextbookApp(window);self._textbook_window=window;window.transient(self.root);window.update_idletasks();window.grab_set()
+        if from_path:book.load_session(from_path)
+        return book
     def toggle_settings(self):
         self.set_settings_visible(not self.settings_visible)
     def set_settings_visible(self,visible):
@@ -496,6 +504,9 @@ class App:
         dialog.grab_set();dialog.focus_set()
 
     def close_window(self):
+        child=getattr(self,"_textbook_window",None)
+        if child is not None and child.winfo_exists():
+            messagebox.showinfo("IDA","Close the textbook workspace before closing IDA.",parent=child);return
         if self.active:
             self.request_stop()
             self.root.after(250,self.close_window)
@@ -547,7 +558,7 @@ class App:
                 Path(p).write_text(data,encoding="utf-8")
             except OSError as e:messagebox.showerror("Report",str(e))
     def save_session(self):
-        if (not self.pages and not self.discovery_issues) or not self.compatible_inventory():return
+        if (not self.pages and not self.discovery_issues and not getattr(self,"book",None)) or not self.compatible_inventory():return
         folder=self.destination.get().strip()
         if not folder:return
         data={"address":self.url.get().strip(),"scope_value":self.scope.get().strip(),
@@ -558,6 +569,7 @@ class App:
               "discovered_input_key":list(self.discovered_input_key or self.inventory_key),"visited_requests":sorted(self.visited_requests),"crawl_summaries":self.crawl_summaries,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
+        if getattr(self,"is_textbook",False):data.update(mode="textbook",book=self.book,exploration=self.exploration)
         try:store_session(folder,data)
         except OSError as exc:self.operation_errors.append("Could not save discovery inventory: "+str(exc))
     def load_session(self,from_path=None):
@@ -568,11 +580,16 @@ class App:
         try:data,rows=restore_session(path)
         except (OSError,ValueError,KeyError,TypeError) as exc:
             messagebox.showerror("Resume inventory",str(exc));return
+        if data.get("mode")=="textbook" and not getattr(self,"is_textbook",False):
+            self.open_textbook(path);return
+        if getattr(self,"is_textbook",False):
+            if data.get("mode")!="textbook":messagebox.showerror("Resume textbook","Choose a textbook inventory, or resume the website inventory in the main window.");return
+            self.book=data.get("book");self.exploration=data.get("exploration",{})
         self.pages=[p for p,rel,sel,done in rows]
         self.url.set(data["address"])
         prior_scope=data.get("scope_resolved")
         scope_value=data.get("scope_value","")
-        if not scope_value and prior_scope and prior_scope!=default_scope(data["address"]):
+        if not getattr(self,"is_textbook",False) and not scope_value and prior_scope and prior_scope!=default_scope(data["address"]):
             # Older automatic scope may have meant the whole domain.
             # Keep the actual discovery scope of this restored inventory.
             scope_value=prior_scope
@@ -1038,6 +1055,7 @@ class App:
                     omitted=sum(i not in self.done and v.startswith("Alternative ") for i,v in self.row_status.items())
                     self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {omitted} alternatives not acquired; {failures} failed; {len(self.pages)-len(self.done)-failures-omitted} pending.")
                     self.save_session()
+                elif kind.startswith("textbook_") and getattr(self,"is_textbook",False):self.handle_textbook_event(e)
                 elif kind=="metadata_picked":self.apply_picked_field(e[1])
                 elif kind=="diagnostic":
                     self.diagnostics.append(e[1])
