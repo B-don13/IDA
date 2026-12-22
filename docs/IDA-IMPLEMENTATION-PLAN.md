@@ -80,3 +80,7 @@ Maintain current state in place with exact source SHA, active package, evidence,
 
 ## 6. Initial known engineering gaps (not foundational research replay)
 Actual authorized owner course and provider-specific SSO/MFA, real supported lesson media, native Windows UI glyph rendering, clean Windows 11 runtime/media packaging, alias deduplication, generalized discovery on unfamiliar controls, actual picker/preset and sanitized preview integration, true mid-transfer cancellation and recovery. Resolve through P1–P5, prioritize early owner course workflow. Public and controlled feasibility already established; no unsupported universal arbitrary-site guarantee. No need for commercial license program or extra approval gates. No code implemented by authoring this plan.
+
+
+## Owner-approved 2026-12-22 textbook extension
+IDA-10 and IDA-11 extend this baseline; retain all prior requirements and technology boundaries. The active engineering addendum and qualification plan is [IDA-0211-TEXTBOOK-INTEGRATION.md](https://github.com/B-don13/IDA/blob/development/inventory-usability/docs/IDA-0211-TEXTBOOK-INTEGRATION.md). The local HTML input mode and optional portable textbook export are independent of existing website traversal, and Course Companion remains unchanged. The owner accepts the provider-specific alternate stream 403 as a limitation for this cycle, not a general relaxation of media or final acceptance obligations.
