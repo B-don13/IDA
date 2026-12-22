@@ -1004,11 +1004,18 @@ try:
         pack,count=export_book(app.book,app.pages,app.paths,ROOT/"textbook-acquired",ROOT/"textbook-package")
         assert count==3 and bookfile.read_bytes()==original
         relocated=ROOT/"textbook-relocated";move(str(pack),str(relocated))
-        offline=ctx.new_page();offline.goto((relocated/"Textbook/index.html").as_uri())
-        offline.locator("#show").click();assert offline.locator("#answer").is_visible()
-        href=offline.locator("#page").get_attribute("href");assert href.startswith("../Resources/")
-        offline.locator("#page").click();assert offline.url.startswith("file:")
-        offline.close()
+        # The earlier offline regression intentionally disconnected its CDP
+        # client. Connect anew instead of reusing that disposed context.
+        b=pw.chromium.connect_over_cdp(ep);offline_ctx=b.new_context(offline=True)
+        try:
+            offline=offline_ctx.new_page();offline.goto((relocated/"Textbook/index.html").resolve().as_uri())
+            offline.locator("#show").click();assert offline.locator("#answer").is_visible()
+            href=offline.locator("#page").get_attribute("href");assert href.startswith("../Resources/")
+            offline.locator("#page").click()
+            offline.locator("h1").wait_for(timeout=15000)
+            assert offline.url.startswith("file:") and offline.locator("h1").inner_text().strip()=="Disclosed guide"
+        finally:
+            offline_ctx.close();b.close()
         record("textbook_acquisition_offline",{"unique_resources":3,"references":4,"authenticated_pdf_exact":True,"rendered_link":True,"local_replacements":count,"receipt_resume":True,"rescan_preserved":True,"relocated_interaction":True,"original_unchanged":True})
         record("result","PASS eight HTML lessons and native authenticated original PDF bytes; resource inventory, targeted discovery retry, cumulative preserved receipt, repeat full discovery, actual SingleFile capture, offline fixture, restart")
 except Exception as e:
