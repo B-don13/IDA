@@ -10,7 +10,7 @@ from pathlib import Path
 import os, time
 from playwright.sync_api import sync_playwright
 from phase1.metadata import Page
-from phase1.locator_refresh import stable_locator,choose_fresh_url,authorization_failure,refresh_from_browser,locator_expired
+from phase1.locator_refresh import stable_locator,choose_fresh_url,authorization_failure,refresh_from_browser,locator_expired,refresh_evidence,safe_observed_referer,authorization_status
 
 PAYLOAD=b"%PDF-1.4\nSigned original fixture\n%%EOF"
 def signed(path,signature,part="one"):
@@ -37,9 +37,17 @@ class Handler(BaseHTTPRequestHandler):
             # during the bounded source-page revisit.
             import json
             body='<title>Player</title><h1>Player</h1><script>setTimeout(()=>fetch('+json.dumps(signed("/stream.m3u8","fresh"))+'),150)</script>'
-        elif path in ("/course/edge","/course/edge-variant"):
+        elif path=="/course/edge-variant":
+            body='<title>Edge stream</title><h1>Edge stream</h1><iframe src="/course/embedded-player"></iframe>'
+        elif path=="/course/denied-variant":
             import json
-            locator=edge_variant if path.endswith("-variant") else edge
+            url=edge_variant("/stream/denied.m3u8",int(time.time())+3600,"b"*64)
+            body='<title>Denied stream</title><h1>Denied stream</h1><a href="'+escape(url)+'">Stream</a><script>fetch('+json.dumps(url)+')</script>'
+        elif path=="/stream/denied.m3u8":
+            status=403;body=b"Denied"
+        elif path in ("/course/edge","/course/embedded-player"):
+            import json
+            locator=edge_variant if path.endswith("embedded-player") else edge
             body='<title>Edge stream</title><h1>Edge stream</h1><script>setTimeout(()=>fetch('+json.dumps(locator("/stream/edge.m3u8",int(time.time())+3600,"b"*64))+'),150)</script>' 
         elif path=="/stream/edge.m3u8":
             address=origin+self.path
@@ -72,6 +80,15 @@ try:
     assert choose_fresh_url(old,[fresh.replace("document.pdf","other.pdf")]) is None
     assert stable_locator(origin+"/document.pdf?token=other&id=1") is None
     assert not authorization_failure(RuntimeError("FFmpeg failed to decode"))
+    assert authorization_status(RuntimeError("HTTP Error 403: Forbidden"))==403
+    assert safe_observed_referer(origin+"/player")==origin+"/player"
+    for unsafe in (origin+"/player?token=secret",origin+"/player#token","https://a:b@example.com","file:///tmp/player","http://example.com\r\nX:yes"):
+        assert safe_observed_referer(unsafe) is None
+    matched=refresh_evidence(old,[fresh],[{"url":fresh,"status":200,"referer":origin+"/player"}])
+    assert matched.evidence=="browser_response" and matched.response_status==200 and matched.referer==origin+"/player"
+    assert refresh_evidence(old,[fresh],[{"url":fresh,"status":403}]).evidence=="browser_denied"
+    assert refresh_evidence(old,[fresh],[]).evidence=="rendered_link"
+    assert refresh_evidence(old,[fresh],[{"url":fresh,"status":200,"referer":origin+"/player"},{"url":fresh,"status":200,"referer":origin+"/other"}]).referer is None
     expired_edge=edge("/stream/edge.m3u8",10)
     fresh_edge=edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64)
     assert locator_expired(expired_edge) and not locator_expired(fresh_edge)
@@ -125,9 +142,15 @@ try:
             assert observed and stable_locator(observed)==stable_locator(expired_edge) and not locator_expired(observed)
             assert urlopen(observed).read().startswith(b"#EXTM3U")
             variant_row=replace(stream,url=expired_variant,source_page=origin+"/course/edge-variant")
-            observed_variant=refresh_from_browser(context,variant_row,wait_ms=1500)
-            assert observed_variant and stable_locator(observed_variant)==stable_locator(expired_variant)
-            assert not locator_expired(observed_variant) and urlopen(observed_variant).read().startswith(b"#EXTM3U")
+            evidence=refresh_from_browser(context,variant_row,wait_ms=1500,details=True)
+            assert evidence and stable_locator(evidence.url)==stable_locator(expired_variant)
+            assert evidence.evidence=="browser_response" and evidence.response_status==200
+            assert evidence.referer==origin+"/course/embedded-player",evidence
+            assert not locator_expired(evidence.url) and urlopen(evidence.url).read().startswith(b"#EXTM3U")
+            denied_row=replace(variant_row,url=edge_variant("/stream/denied.m3u8",10),source_page=origin+"/course/denied-variant")
+            denied=refresh_from_browser(context,denied_row,wait_ms=1500,details=True)
+            assert denied and denied.evidence=="browser_denied" and denied.response_status==403
+            assert refresh_from_browser(context,denied_row,wait_ms=1500) is None
             assert not context.pages
             assert refresh_from_browser(context,row,stopped=lambda:True) is None
         finally:browser.close()

@@ -18,7 +18,7 @@ from .observed import candidate as observed_candidate, MIME_SUFFIX
 from .media import acquire_stream,validate_video
 from .media_kind import caption_playlist
 from .captions import acquire_captions
-from .locator_refresh import authorization_failure,refresh_from_browser,locator_expired,stable_locator
+from .locator_refresh import authorization_failure,authorization_status,refresh_from_browser,locator_expired,stable_locator
 from .inventory_view import natural_key
 from .streaming import stream_original
 from .file_output import reconcile_original_target,provisional_file_type
@@ -281,24 +281,32 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             continue
                         raise FileExistsError("Destination exists but does not match a verified receipt; choose another folder or filename")
                     renewed=False
+                    renewal_evidence=None
                     def refresh_locator(err=None):
-                        nonlocal renewed
+                        nonlocal renewed,renewal_evidence
                         if renewed or stopped() or (err is not None and not authorization_failure(err)):return None
                         renewed=True
                         if not stable_locator(p.url):
                             diagnostic({"event":"resource_locator_refresh_unavailable","source":p.source_page,"reason":"Unrecognized signed locator"})
                             return None
                         progress(i,"Checking the original page for a current resource address")
-                        try:fresh=refresh_from_browser(context,p,stopped=stopped)
+                        try:fresh=refresh_from_browser(context,p,stopped=stopped,details=True)
                         except Exception as exc:
                             diagnostic({"event":"resource_locator_refresh_failed","source":p.source_page,"reason":type(exc).__name__})
                             return None
+                        if fresh and fresh.evidence=="browser_denied":
+                            diagnostic({"event":"resource_locator_refresh_browser_denied","url":p.url,
+                                        "source":p.source_page,"http_status":fresh.response_status})
+                            raise RuntimeError(f"HTTP {fresh.response_status}: Browser itself was denied the replacement resource. No further automatic attempts.")
                         if fresh:
+                            renewal_evidence=fresh
                             diagnostic({"event":"resource_locator_refreshed","url":p.url,
-                                        "source":p.source_page,"method":"verified_source_page"})
+                                        "source":p.source_page,"method":"verified_source_page",
+                                        "evidence":fresh.evidence,"browser_response_status":fresh.response_status,
+                                        "observed_referer_available":bool(fresh.referer)})
                         else:
                             diagnostic({"event":"resource_locator_refresh_unavailable","source":p.source_page,"reason":"No unique current equivalent observed on the verified source page"})
-                        return fresh
+                        return fresh.url if fresh else None
                     address=p.url
                     if p.kind in ("file","media") and locator_expired(address):
                         diagnostic({"event":"resource_locator_expired","source":p.source_page})
@@ -312,10 +320,27 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         # equivalent signed URL, while retaining original receipt identity.
                         def download_media(address):
                             adapter=acquire_captions if caption else acquire_stream
-                            return adapter(address,dest,progress=media_progress,stopped=stopped,
-                                browser_cookies=context.cookies([address]),
-                                http_headers={"Referer":p.source_page} if p.source_page else None,
-                                **({"require_video":grouped} if not caption else {}))
+                            # The top-level lesson and embedded player's ordinary
+                            # request can have different referrers. Reuse only a
+                            # successful observed referrer for this exact new URL,
+                            # with normal browser-scoped cookies. Never invent a
+                            # signature or retry access denial indefinitely.
+                            evidence=renewal_evidence if renewal_evidence and renewal_evidence.url==address else None
+                            referer=(evidence.referer if evidence else None) or p.source_page
+                            try:
+                                return adapter(address,dest,progress=media_progress,stopped=stopped,
+                                    browser_cookies=context.cookies([address]),
+                                    http_headers={"Referer":referer} if referer else None,
+                                    **({"require_video":grouped} if not caption else {}))
+                            except Exception as err:
+                                status=authorization_status(err)
+                                if evidence and status:
+                                    diagnostic({"event":"resource_locator_denied_after_refresh","url":p.url,
+                                        "source":p.source_page,"http_status":status,"evidence":evidence.evidence,
+                                        "browser_response_status":evidence.response_status,
+                                        "observed_referer_used":bool(evidence.referer)})
+                                    raise RuntimeError(f"HTTP {status}: Host denied the refreshed stream address. No further automatic attempts; use an authorized available direct or primary alternative.") from err
+                                raise
                         try:result=download_media(address)
                         except Exception as err:
                             fresh=refresh_locator(err)

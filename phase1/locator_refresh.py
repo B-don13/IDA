@@ -6,6 +6,7 @@ A receipt continues to identify the original selected inventory row.
 """
 import re
 import time
+from dataclasses import dataclass
 from urllib.parse import urlsplit, parse_qsl
 from .identity import logical_url
 from .metadata import extract
@@ -78,20 +79,55 @@ def choose_fresh_url(original, urls):
     candidates={url for url in urls if url!=original and stable_locator(url)==key and not locator_expired(url)}
     return next(iter(candidates)) if len(candidates)==1 else None
 
-def authorization_failure(exc):
+def authorization_status(exc):
     """Recognize real denial/expiry status, not unrelated decoder or disk errors."""
     seen=set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
         response=getattr(exc,"response",None)
         status=getattr(response,"status_code",None) or getattr(exc,"status",None) or getattr(exc,"code",None)
-        if status in (401,403,410):return True
+        if status in (401,403,410):return status
         # yt-dlp may expose an HTTPError only in its wrapped error text.
-        if re.search(r"\bHTTP(?: Error| error| status)?[ :]+(?:401|403|410)\b",str(exc)):return True
+        match=re.search(r"\bHTTP(?: Error| error| status)?[ :]+(401|403|410)\b",str(exc))
+        if match:return int(match[1])
         exc=exc.__cause__ or exc.__context__
-    return False
+    return None
 
-def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=None):
+def authorization_failure(exc):
+    return authorization_status(exc) is not None
+
+@dataclass(frozen=True)
+class RefreshEvidence:
+    url: str
+    evidence: str
+    response_status: int | None = None
+    referer: str | None = None
+
+def safe_observed_referer(value):
+    # Forward only the ordinary, actual referrer for the successful resource
+    # request, never authentication or signed-query data from a browser header.
+    if not isinstance(value,str) or not value or len(value)>2048 or any(c.isspace() or ord(c)<32 for c in value):
+        return None
+    try:u=urlsplit(value)
+    except ValueError:return None
+    if (u.scheme in ("http","https") and u.hostname and not u.username and not u.password
+            and not u.query and not u.fragment):
+        return value
+    return None
+
+def refresh_evidence(original,urls,records):
+    fresh=choose_fresh_url(original,urls)
+    if not fresh:return None
+    observed=[r for r in records if r["url"]==fresh and 200<=r["status"]<300]
+    if not observed:
+        denied=[r for r in records if r["url"]==fresh and r["status"] in (401,403,410)]
+        if denied:return RefreshEvidence(fresh,"browser_denied",denied[0]["status"])
+        return RefreshEvidence(fresh,"rendered_link")
+    # Do not guess the referrer when conflicting requests were observed.
+    refs={safe_observed_referer(r.get("referer")) for r in observed}
+    return RefreshEvidence(fresh,"browser_response",observed[0]["status"],next(iter(refs)) if len(refs)==1 else None)
+
+def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=None, details=False):
     """One bounded revisit, no discovery crawl, no speculative link requests."""
     if not stable_locator(resource.url) or not resource.source_page or stopped():return None
     if wait_ms is None:wait_ms=6500 if resource.kind=="media" else 2400
@@ -102,11 +138,15 @@ def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=None):
             frame=response.request.frame
             if frame.page!=page:return
             while frame.parent_frame is not None:frame=frame.parent_frame
+            try:referer=safe_observed_referer(response.request.headers.get("referer"))
+            except Exception:referer=None
             data={"url":response.url,"status":response.status,
                   "content_type":response.headers.get("content-type",""),
                   "content_disposition":response.headers.get("content-disposition",""),
-                  "top":logical_url(frame.url)}
-            if plausible_record(data):records.append(data)
+                  "top":logical_url(frame.url),
+                  "referer":referer}
+            if plausible_record(data) or (data["status"] in (401,403,410) and stable_locator(data["url"])==stable_locator(resource.url)):
+                records.append(data)
         except Exception:pass
     page.on("response",observed)
     try:
@@ -134,7 +174,8 @@ def refresh_from_browser(context, resource, stopped=lambda:False, wait_ms=None):
             if data["top"]!=actual:continue
             p=candidate(data,parent)
             if p and p.kind==resource.kind:matches.append(p)
-        return choose_fresh_url(resource.url,(p.url for p in matches))
+        evidence=refresh_evidence(resource.url,(p.url for p in matches),[r for r in records if r["top"]==actual])
+        return evidence if details else evidence.url if evidence and evidence.evidence!="browser_denied" else None
     finally:
         page.remove_listener("response",observed)
         page.close()

@@ -90,10 +90,21 @@ class Handler(BaseHTTPRequestHandler):
             variant=p.endswith("variant-source")
             token=f"exp={expiry}~acl=/public/hls/*~data=hdntl~hmac={signature}" if variant else f"st=1~exp={expiry}~hmac={signature}"
             address=origin+"/public/hls/edge.m3u8?"+urlencode({"app":"fixture","hdntl" if variant else "hdnts":token})
-            return self.send(200,'<title>Signed stream</title><h1>Signed stream</h1><a href="'+html.escape(address)+'" download>Stream</a>')
+            iframe='<iframe src="/public/edge-variant-player"></iframe>' if variant and edge_fresh else ''
+            return self.send(200,'<title>Signed stream</title><h1>Signed stream</h1><a href="'+html.escape(address)+'" download>Stream</a>'+iframe)
+        if p=="/public/edge-variant-player":
+            if "fixture_session=authorized" not in self.headers.get("Cookie",""):return self.send(403,"Unauthorized")
+            from urllib.parse import urlencode
+            # Synchronize with the source fixture's current issued locator via
+            # the URL from its DOM. This is ordinary embedded-player behavior.
+            return self.send(200,'<title>Embedded Player</title><script>fetch(parent.document.querySelector("a[download]").href)</script>')
         if p=="/public/hls/edge.m3u8":
             from phase1.locator_refresh import locator_expired
+            from urllib.parse import parse_qs
             if locator_expired(origin+self.path):return self.send(403,"Expired")
+            if "hdntl" in parse_qs(urlsplit(self.path).query):
+                if "fixture_session=authorized" not in self.headers.get("Cookie","") or self.headers.get("Referer")!=origin+"/public/edge-variant-player":
+                    return self.send(403,"Missing authorized embedded player context")
             return self.send(200,(ROOT/"media-fixture"/"hls"/"index.m3u8").read_bytes(),"application/vnd.apple.mpegurl")
         if p=="/public/signed-source":
             from html import escape
@@ -881,13 +892,13 @@ try:
         edge_fresh=True
         app.selected={row};app.refresh();app.acquire_btn.invoke();pump(120)
         assert row in app.done and app.pages[row].url==old_url,app.row_status
-        assert any(e["event"]=="resource_locator_refreshed" for e in app.diagnostics)
+        assert any(e["event"]=="resource_locator_refreshed" and e.get("evidence")=="browser_response" and e.get("browser_response_status")==200 and e.get("observed_referer_available") for e in app.diagnostics),app.diagnostics
         from phase1.receipt import Receipt
         assert Receipt(ROOT/"edge-variant").matches(app.paths[row],app.pages[row])
         saved=ROOT/"edge-variant"/app.paths[row]
         decoded=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-xerror","-i",str(saved),"-f","null",os.devnull],capture_output=True,text=True)
         assert saved.stat().st_size>100 and decoded.returncode==0 and "Audio:" in decoded.stderr
-        record("secondary_signed_stream",{"renewed":True,"receipt_verified":True,"decoded":True,"bytes":saved.stat().st_size})
+        record("secondary_signed_stream",{"renewed":True,"browser_observed_request_context":True,"receipt_verified":True,"decoded":True,"bytes":saved.stat().st_size})
 
         # Local native controller integration for the separately pure-tested
         # grouping policy. Use public local media (no provider credentials)
