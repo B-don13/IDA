@@ -16,6 +16,7 @@ from .presets import read_presets,save_preset,default_path as presets_path
 from .reporting import redact,issue_counts
 from .inventory_view import FILTER_TYPES,resource_type,visible_indexes,natural_key,inventory_group,display_name
 from .media_kind import caption_playlist
+from .media_plan import selected_plan,preference_groups
 from .file_output import provisional_file_type
 from .curriculum import course_coverage
 
@@ -30,6 +31,7 @@ class App:
         self.name_template=tk.StringVar();self.folder_template=tk.StringVar()
         self.max_pages=tk.StringVar(value="1000");self.max_depth=tk.StringVar(value="50");self.exclude_terms=tk.StringVar()
         self.include_images=tk.BooleanVar(value=False)
+        self.prefer_one_video=tk.BooleanVar(value=True)
         self.search_text=tk.StringVar()
         self.type_filter=tk.StringVar(value="All types")
         self.selected_only=tk.BooleanVar(value=False)
@@ -128,6 +130,8 @@ class App:
         metrics=ttk.Frame(body);metrics.pack(fill="x",pady=(0,5))
         ttk.Label(metrics,text="Check Save to select. Double-click a name for details.").pack(side="left")
         ttk.Label(metrics,textvariable=self.selection_summary).pack(side="right")
+        self.media_preference=ttk.Checkbutton(metrics,text="Prefer one video per player",variable=self.prefer_one_video,command=self.preference_changed)
+        self.media_preference.pack(side="left",padx=10)
         grid=ttk.Frame(body);grid.pack(fill="both",expand=True)
         self.inventory_grid=grid
         self.coverage_label=ttk.Label(body)
@@ -199,7 +203,7 @@ class App:
                 "file_template":self.name_template.get(),"folder_template":self.folder_template.get(),
                 "custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"max_pages":self.max_pages.get(),
                 "max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),
-                "include_images":self.include_images.get()})
+                "include_images":self.include_images.get(),"prefer_one_video":self.prefer_one_video.get()})
             self.preset_name.set(name);self.reload_presets();self.status.set("Saved website preset: "+name)
         except (OSError,ValueError) as exc:messagebox.showerror("Preset",str(exc))
     def load_preset(self):
@@ -218,6 +222,7 @@ class App:
         self.max_depth.set(str(cfg.get("max_depth","50")))
         self.exclude_terms.set(str(cfg.get("exclude_terms","")))
         self.include_images.set(bool(cfg.get("include_images",False)))
+        self.prefer_one_video.set(bool(cfg.get("prefer_one_video",True)))
         self.invalidate_metadata()
         self.status.set("Loaded preset "+name+"; discover pages to apply metadata selectors.")
     def invalidate_metadata(self):
@@ -533,7 +538,7 @@ class App:
     def report_data(self):
         keys=("address","scope","max_pages","max_depth","excluded_url_fragments","include_images")
         discovered_with=dict(zip(keys,self.discovered_input_key)) if self.discovered_input_key else None
-        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"crawl_summaries":self.crawl_summaries,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key is not None and self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
+        return {"version":__version__,"discovered_with":discovered_with,"course_coverage":self.lesson_coverage(),"crawl_summaries":self.crawl_summaries,"address":self.url.get(),"max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"excluded_url_fragments":self.exclude_terms.get(),"include_images":self.include_images.get(),"prefer_one_video":self.prefer_one_video.get(),"file_template":self.name_template.get(),"folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,"scope":self.input_key()[1],"inventory_matches_input":self.inventory_key is not None and self.discovered_input_key==self.input_key(),"status":self.status.get(),"issues":self.discovery_issues,"errors":self.operation_errors,"events":self.diagnostics,"pages":[{**asdict(p),"path":str(self.paths[i]),"status":self.row_status.get(i,"Ready"),"saved":i in self.done} for i,p in enumerate(self.pages)]}
     def export_report(self):
         p=filedialog.asksaveasfilename(defaultextension=".json",initialfile="IDA-diagnostic-report.json",filetypes=[("JSON report","*.json")])
         if p:
@@ -549,7 +554,7 @@ class App:
               "scope_resolved":self.inventory_key[1],"lecture_aliases":sorted(self.lecture_aliases),"advertised_lesson_ids":sorted(self.advertised_lesson_ids,key=int),"name_mode":self.name_mode.get(),
               "section_folders":self.section_folders.get(),"file_template":self.name_template.get(),
               "folder_template":self.folder_template.get(),"custom_selectors":self.custom_selectors,"type_templates":self.type_templates,
-              "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"issues":self.discovery_issues,
+              "max_pages":self.max_pages.get(),"max_depth":self.max_depth.get(),"exclude_terms":self.exclude_terms.get(),"include_images":self.include_images.get(),"prefer_one_video":self.prefer_one_video.get(),"issues":self.discovery_issues,
               "discovered_input_key":list(self.discovered_input_key or self.inventory_key),"visited_requests":sorted(self.visited_requests),"crawl_summaries":self.crawl_summaries,
               "rows":[{"page":asdict(p),"path":str(self.paths[i]),
                        "selected":i in self.selected} for i,p in enumerate(self.pages)]}
@@ -583,6 +588,7 @@ class App:
         self.max_depth.set(str(data.get("max_depth","50")))
         self.exclude_terms.set(str(data.get("exclude_terms","")))
         self.include_images.set(bool(data.get("include_images",False)))
+        self.prefer_one_video.set(bool(data.get("prefer_one_video",True)))
         self.inventory_key=self.input_key()
         self.discovered_input_key=tuple(data.get("discovered_input_key",self.inventory_key))
         self.inventory_key=self.discovered_input_key
@@ -756,6 +762,10 @@ class App:
                 f"Address: {p.url}",f"Source page: {p.source_page or p.url}",
                 f"Output: {self.paths[index]}",f"Status: {self.row_status.get(index,'Ready')}"]))
             related=[(j,r) for j,r in enumerate(self.pages) if j!=index and (r.source_page or r.url)==(p.source_page or p.url)]
+            groups=preference_groups(self.pages)
+            grouped=next((g for g in groups if index in g),None)
+            if grouped:
+                text.insert("end","\n\nRecognized player alternatives (direct preferred; resolution/language may differ):\n"+"\n".join(f"{resource_type(self.pages[j])}: {self.pages[j].heading}" for j in grouped))
             if related:
                 text.insert("end","\n\nRelated resources from this page (not necessarily equivalent):\n"+"\n".join(f"{resource_type(r)}: {r.heading or r.title}" for j,r in related))
             text.configure(state="disabled")
@@ -831,6 +841,7 @@ class App:
         self.stop_btn.state(["!disabled"] if self.active else ["disabled"])
         self.crawl_btn.state(["disabled"] if self.active else ["!disabled"])
         self.image_check.state(["disabled"] if self.active else ["!disabled"])
+        self.media_preference.state(["disabled"] if self.active else ["!disabled"])
     def launch(self,work):
         self.active=True;self.stop_event.clear();self.refresh()
         def run():
@@ -949,12 +960,23 @@ class App:
         failed,deferred=issue_counts(self.discovery_issues)
         self.status.set(f"Continuation complete: {len(self.pages)} resources; {failed} failures, {deferred} deferred records; {len(self.done)} previously saved.")
         self.refresh();self.save_session()
+    def preference_changed(self):
+        self.status.set("Prefer one selected video per recognized player: direct, primary, then alternate. Disable to acquire all checked variants." if self.prefer_one_video.get() else "Acquire each checked resource separately, including video alternatives.")
+        self.save_session()
+        self.refresh()
     def start_capture(self,retry=False):
         if self.active or not self.compatible_inventory():return
         try:ep=self.endpoint_override or browser_endpoint()
         except Exception as e:self.status.set(str(e));return
-        ids=sorted(i for i in range(len(self.pages)) if i not in self.done and (self.row_status.get(i,"").startswith("Failed") if retry else i in self.selected))
+        if retry:
+            ids=sorted(i for i in range(len(self.pages)) if i not in self.done and self.row_status.get(i,"").startswith("Failed"))
+            groups=[]
+        else:
+            ids,groups=selected_plan(self.pages,self.selected,self.done,self.prefer_one_video.get())
         if not ids:return
+        remap={row:i for i,row in enumerate(ids)}
+        indexed_groups=[tuple(remap[i] for i in group) for group in groups]
+        potential_savings=sum(len(g)-1 for g in groups)
         try:
             plan_paths(self.pages,filename_template=self.name_template.get(),folder_template=self.folder_template.get(),type_templates=self.type_templates)
         except ValueError as exc:self.status.set(str(exc));return
@@ -966,16 +988,17 @@ class App:
             summary=", ".join(f"{kind}: {count}" for kind,count in sorted(types.items()))
             if not messagebox.askyesno(
                     "Confirm large acquisition",
-                    f"Acquire {len(ids)} selected resources?\n\n{summary}\n\n"
+                    f"Process {len(ids)} selected resources?\n\n{summary}\n\n"
+                    +(f"Prefer one video for {len(groups)} recognized player groups (up to {potential_savings} redundant acquisitions avoided). Only checked alternatives are eligible as fallbacks; uncheck Prefer one video to acquire each separately.\n\n" if groups else "")+
                     "This can consume substantial disk space and download time. "
                     "Only explicitly selected resources will be acquired.",
                     parent=self.root):
                 self.status.set("Large acquisition cancelled; selection preserved.")
                 return
         pages=[self.pages[i] for i in ids];paths=[self.paths[i] for i in ids]
-        self.status.set(f"Acquiring {len(ids)} selected pages…")
+        self.status.set(f"Acquiring {len(ids)} selected resources ({len(groups)} preferred video groups)…")
         def work():
-            r=capture(pages,paths,folder,ep,lambda i,s:self.events.put(("row",ids[i],s)),self.stop_event.is_set,sf_id=getattr(self,"sf_id_override",None) or "mpiodijhokgodhhofbcjdecpffjipkle",diagnostic=lambda d:self.events.put(("diagnostic",d)))
+            r=capture(pages,paths,folder,ep,lambda i,s:self.events.put(("row",ids[i],s)),self.stop_event.is_set,sf_id=getattr(self,"sf_id_override",None) or "mpiodijhokgodhhofbcjdecpffjipkle",diagnostic=lambda d:self.events.put(("diagnostic",d)),alternative_groups=indexed_groups)
             self.events.put(("captured",ids,r))
         self.launch(work)
     def poll(self):
@@ -995,7 +1018,12 @@ class App:
                 elif kind=="discovery_retried":
                     self.inventory_key=e[4];self.discovered_input_key=e[4]
                     self.apply_recovery(e[1],e[2],e[3])
-                elif kind=="row":self.row_status[e[1]]=e[2];self.status.set(e[2]);self.refresh()
+                elif kind=="row":
+                    self.row_status[e[1]]=e[2];self.status.set(e[2])
+                    # Progress can arrive many times per video fragment. Update
+                    # only the affected displayed row; full sort/refresh at finish.
+                    iid=str(e[1])
+                    if self.tree.exists(iid):self.tree.set(iid,"status",e[2])
                 elif kind=="captured":
                     for i,(ok,msg) in e[2].items():
                         if ok:
@@ -1007,7 +1035,8 @@ class App:
                                 self.locked_paths[self.pages[row].url]=actual
                                 self.paths[row]=actual
                     failures=sum(v.startswith("Failed") for v in self.row_status.values())
-                    self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {failures} failed; {len(self.pages)-len(self.done)-failures} pending.")
+                    omitted=sum(i not in self.done and v.startswith("Alternative ") for i,v in self.row_status.items())
+                    self.status.set(f"{len(self.done)} of {len(self.pages)} saved; {omitted} alternatives not acquired; {failures} failed; {len(self.pages)-len(self.done)-failures-omitted} pending.")
                     self.save_session()
                 elif kind=="metadata_picked":self.apply_picked_field(e[1])
                 elif kind=="diagnostic":

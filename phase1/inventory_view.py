@@ -54,6 +54,9 @@ def display_name(page):
     """Identify observed stream variants without changing acquisition identity or file paths."""
     name=page.heading or page.title
     if resource_type(page)=="Stream" and page.parent_heading:
+        from .media_plan import player_display_name
+        recognized=player_display_name(page)
+        if recognized:return recognized
         role="master manifest" if "master" in PurePosixPath(urlsplit(page.url).path).name.casefold() else "stream"
         return f"{page.parent_heading} — {role}: {name}"
     return name

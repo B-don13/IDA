@@ -81,13 +81,15 @@ class Handler(BaseHTTPRequestHandler):
             if p not in links:return self.send(404,"Unknown")
             name={"/continue/start":"Lesson 1","/continue/one":"Lesson 2","/continue/two":"Lesson 10","/continue/three":"Lesson 11","/continue/extra":"Lesson 20","/continue/0-collision":"Lesson 2"}[p]
             return self.send(200,f'<title>{name}</title><h1>{name}</h1><a href="{links[p]}">Next lesson</a>')
-        if p=="/public/edge-source":
+        if p in ("/public/edge-source","/public/edge-variant-source"):
             if "fixture_session=authorized" not in self.headers.get("Cookie",""):
                 return self.send(302,"",headers=(("Location","/signin"),))
             from urllib.parse import urlencode
             expiry=int(time.time())+3600 if edge_fresh else 10
             signature=("b" if edge_fresh else "a")*64
-            address=origin+"/public/hls/edge.m3u8?"+urlencode({"app":"fixture","hdnts":f"st=1~exp={expiry}~hmac={signature}"})
+            variant=p.endswith("variant-source")
+            token=f"exp={expiry}~acl=/public/hls/*~data=hdntl~hmac={signature}" if variant else f"st=1~exp={expiry}~hmac={signature}"
+            address=origin+"/public/hls/edge.m3u8?"+urlencode({"app":"fixture","hdntl" if variant else "hdnts":token})
             return self.send(200,'<title>Signed stream</title><h1>Signed stream</h1><a href="'+html.escape(address)+'" download>Stream</a>')
         if p=="/public/hls/edge.m3u8":
             from phase1.locator_refresh import locator_expired
@@ -236,6 +238,7 @@ def make_media(*args):
     assert r.returncode==0,r.stderr[-2000:]
 make_media("-f","lavfi","-i","color=c=blue:s=160x90:r=10","-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-t","2","-c:v","mpeg4","-q:v","5","-c:a","aac","-shortest",media_site/"lesson.mp4")
 make_media("-f","lavfi","-i","sine=frequency=880:sample_rate=44100","-t","3","-c:a","aac","-f","hls","-hls_time","1","-hls_list_size","0","-hls_playlist_type","vod","-hls_segment_filename",media_site/"hls"/"segment-%03d.ts",media_site/"hls"/"index.m3u8")
+make_media("-i",media_site/"lesson.mp4","-c:v","libx264","-c:a","copy","-f","hls","-hls_time","1","-hls_list_size","0","-hls_playlist_type","vod","-hls_segment_filename",media_site/"hls"/"video-segment-%03d.ts",media_site/"hls"/"video-index.m3u8")
 report={}
 def record(k,v):
     report[k]=v;print("UI_CASE",k,json.dumps(v),flush=True)
@@ -865,6 +868,69 @@ try:
         decoded=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-i",str(saved),"-f","null",os.devnull],capture_output=True,text=True)
         assert saved.stat().st_size>100 and decoded.returncode==0 and "Audio:" in decoded.stderr
         record("edge_signed_stream",{"renewed_from_original_source":True,"original_receipt_identity":True,"decoded":True,"bytes":saved.stat().st_size})
+        # The secondary provider-style envelope uses hdntl rather than hdnts.
+        root.destroy();root=tk.Tk();app=App(root)
+        app.endpoint_override=ep;app.sf_id_override=sf_id
+        edge_fresh=False
+        app.url.set(origin+"/public/edge-variant-source");app.scope.set(origin+"/public/edge-variant-source")
+        app.destination.set(str(ROOT/"edge-variant"));root.update()
+        app.discover_btn.invoke();pump(120)
+        row=next(i for i,p in enumerate(app.pages) if p.kind=="media")
+        old_url=app.pages[row].url
+        assert "hdntl=" in old_url
+        edge_fresh=True
+        app.selected={row};app.refresh();app.acquire_btn.invoke();pump(120)
+        assert row in app.done and app.pages[row].url==old_url,app.row_status
+        assert any(e["event"]=="resource_locator_refreshed" for e in app.diagnostics)
+        from phase1.receipt import Receipt
+        assert Receipt(ROOT/"edge-variant").matches(app.paths[row],app.pages[row])
+        saved=ROOT/"edge-variant"/app.paths[row]
+        decoded=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-xerror","-i",str(saved),"-f","null",os.devnull],capture_output=True,text=True)
+        assert saved.stat().st_size>100 and decoded.returncode==0 and "Audio:" in decoded.stderr
+        record("secondary_signed_stream",{"renewed":True,"receipt_verified":True,"decoded":True,"bytes":saved.stat().st_size})
+
+        # Local native controller integration for the separately pure-tested
+        # grouping policy. Use public local media (no provider credentials)
+        # to verify actual direct bytes, receipt, omission and selected fallback.
+        from phase1.metadata import Page
+        from phase1.controller import capture
+        from pathlib import PurePosixPath
+        results={};events=[];statuses={}
+        direct=Page(origin+"/public/lesson.mp4","Lesson video","Lesson video","Section","Course",False,kind="file",source_page=origin+"/public/",extension_hint=".mp4")
+        alt=Page(origin+"/public/hls/video-index.m3u8","Stream","Stream","Section","Course",False,kind="media",source_page=origin+"/public/")
+        def capture_case(rows,folder):
+            result_box={}
+            def work():
+                try:result_box["result"]=capture(rows,[PurePosixPath("direct.mp4"),PurePosixPath("stream.mp4")],ROOT/folder,ep,lambda i,s:statuses.update({i:s}),diagnostic=events.append,alternative_groups=[(0,1)])
+                except Exception as exc:result_box["error"]=exc
+            thread=threading.Thread(target=work);thread.start()
+            thread.join(timeout=120)
+            assert not thread.is_alive() and "error" not in result_box,result_box
+            return result_box["result"]
+        results=capture_case([direct,alt],"preferred-media")
+        assert results[0][0] is True and results[1][0] is None
+        output=ROOT/"preferred-media"
+        assert (output/"direct.mp4").read_bytes()==(media_site/"lesson.mp4").read_bytes()
+        assert not (output/"stream.mp4").exists() and Receipt(output).matches(PurePosixPath("direct.mp4"),direct)
+        before=(output/"IDA-acquisition-receipt.json").read_bytes()
+        results=capture_case([direct,alt],"preferred-media")
+        assert results[0][0] is True and results[1][0] is None and before==(output/"IDA-acquisition-receipt.json").read_bytes()
+        from dataclasses import replace
+        missing=replace(direct,url=origin+"/public/not-present.mp4")
+        results=capture_case([missing,alt],"fallback-media")
+        assert results[0][0] is None and results[1][0] is True,results
+        output=ROOT/"fallback-media"
+        assert not (output/"direct.mp4").exists() and Receipt(output).matches(PurePosixPath("stream.mp4"),alt)
+        decoded=subprocess.run([ffmpeg,"-hide_banner","-nostdin","-xerror","-i",str(output/"stream.mp4"),"-f","null",os.devnull],capture_output=True,text=True)
+        assert decoded.returncode==0 and "Audio:" in decoded.stderr and "Video:" in decoded.stderr
+        assert any(e.get("event")=="media_alternative_fallback_saved" for e in events)
+        record("preferred_media",{"exact_direct_bytes":True,"no_duplicate_output":True,"verified_receipt_reuse":True,"selected_fallback_decoded":True,"alternate_distinct_status":True})
+        # Capture a native screen including the real preference checkbox.
+        try:
+            from PIL import ImageGrab
+            root.update();x,y=root.winfo_rootx(),root.winfo_rooty()
+            ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height())).save(ROOT/"media_preference.png")
+        except Exception as exc:record("media_preference_screenshot_unavailable",str(exc))
         # Validate selected SPA-state captures and the reproduced additive
         # disclosure with the actual native SingleFile extension, not HTML mocks.
         root.destroy();root=tk.Tk();app=App(root)

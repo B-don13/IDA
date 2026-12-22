@@ -34,11 +34,19 @@ def edge_token(value):
     if "st" in fields and not fields["st"].isdigit():return None
     return fields
 
+def _edge_query(pairs):
+    tokens=[(k,v) for k,v in pairs if k in ("hdnts","hdntl")]
+    if len(tokens)!=1:return None
+    key,value=tokens[0]
+    fields=edge_token(value)
+    if not fields:return None
+    return key,fields
+
 def locator_expired(url,now=None):
     """Known absolute expiry only; no guessing from other query parameters."""
-    try:tokens=[v for k,v in parse_qsl(urlsplit(url).query,max_num_fields=100) if k=="hdnts"]
+    try:token=_edge_query(parse_qsl(urlsplit(url).query,max_num_fields=100))
     except ValueError:return False
-    fields=edge_token(tokens[0]) if len(tokens)==1 else None
+    fields=token[1] if token else None
     return fields is not None and int(fields["exp"]) <= (time.time() if now is None else now)
 
 def stable_locator(url):
@@ -52,14 +60,14 @@ def stable_locator(url):
     elif {"x-goog-signature","x-goog-credential"}<=keys:auth=GOOGLE;family="google"
     elif {"signature","key-pair-id"}<=keys and keys&{"expires","policy"}:auth=CLOUDFRONT;family="cloudfront"
     elif {"sig","sv","se"}<=keys:auth=AZURE;family="azure"
-    elif "hdnts" in keys:
-        tokens=[v for k,v in pairs if k=="hdnts"]
-        fields=edge_token(tokens[0]) if len(tokens)==1 else None
-        if not fields:return None
+    elif keys&{"hdnts","hdntl"}:
+        token=_edge_query(pairs)
+        if not token:return None
+        key,fields=token
         # Preserve ACL, IP and all other non-time/non-signature token fields.
-        immutable=tuple((k,v) for k,v in pairs if k!="hdnts")
+        immutable=tuple((k,v) for k,v in pairs if k!=key)
         constraints=tuple(sorted((k,v) for k,v in fields.items() if k not in ("st","exp","hmac")))
-        return (u.scheme,u.netloc,u.path,"edgeauth",immutable,constraints)
+        return (u.scheme,u.netloc,u.path,"edgeauth-"+key,immutable,constraints)
     else:return None
     immutable=tuple((k,v) for k,v in pairs if k.lower() not in auth)
     return (u.scheme,u.netloc,u.path,family,immutable)

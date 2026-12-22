@@ -18,6 +18,9 @@ def signed(path,signature,part="one"):
 def edge(path,expiry,hmac="a"*64,app="fixture",acl="/stream/*"):
     from urllib.parse import urlencode
     return origin+path+"?"+urlencode({"app":app,"hdnts":f"st=1~exp={expiry}~acl={acl}~hmac={hmac}"})
+def edge_variant(path,expiry,hmac="a"*64,app="fixture",acl="/stream/*"):
+    from urllib.parse import urlencode
+    return origin+path+"?"+urlencode({"app":app,"hdntl":f"exp={expiry}~acl={acl}~data=hdntl~hmac={hmac}"})
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
@@ -34,9 +37,10 @@ class Handler(BaseHTTPRequestHandler):
             # during the bounded source-page revisit.
             import json
             body='<title>Player</title><h1>Player</h1><script>setTimeout(()=>fetch('+json.dumps(signed("/stream.m3u8","fresh"))+'),150)</script>'
-        elif path=="/course/edge":
+        elif path in ("/course/edge","/course/edge-variant"):
             import json
-            body='<title>Edge stream</title><h1>Edge stream</h1><script>setTimeout(()=>fetch('+json.dumps(edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64))+'),150)</script>'
+            locator=edge_variant if path.endswith("-variant") else edge
+            body='<title>Edge stream</title><h1>Edge stream</h1><script>setTimeout(()=>fetch('+json.dumps(locator("/stream/edge.m3u8",int(time.time())+3600,"b"*64))+'),150)</script>' 
         elif path=="/stream/edge.m3u8":
             address=origin+self.path
             if locator_expired(address):status=403;body=b"Denied"
@@ -72,6 +76,15 @@ try:
     fresh_edge=edge("/stream/edge.m3u8",int(time.time())+3600,"b"*64)
     assert locator_expired(expired_edge) and not locator_expired(fresh_edge)
     assert stable_locator(expired_edge)==stable_locator(fresh_edge)
+    expired_variant=edge_variant("/stream/edge.m3u8",10)
+    fresh_variant=edge_variant("/stream/edge.m3u8",int(time.time())+3600,"b"*64)
+    assert locator_expired(expired_variant) and not locator_expired(fresh_variant)
+    assert stable_locator(expired_variant)==stable_locator(fresh_variant)
+    assert stable_locator(expired_variant)!=stable_locator(expired_edge)
+    assert choose_fresh_url(expired_variant,[fresh_variant,fresh_edge])==fresh_variant
+    assert choose_fresh_url(expired_variant,[fresh_variant.replace("data%3Dhdntl","data%3Dother")]) is None
+    assert choose_fresh_url(expired_variant,[fresh_variant.replace("app=fixture","app=wrong")]) is None
+    assert choose_fresh_url(expired_variant,[edge_variant("/stream/edge.m3u8",int(time.time())+3600,"b"*64,acl="/other/*")]) is None
     assert choose_fresh_url(expired_edge,[fresh_edge])==fresh_edge
     assert choose_fresh_url(expired_edge,[edge("/stream/edge.m3u8",20,"c"*64)]) is None
     assert choose_fresh_url(expired_edge,[fresh_edge.replace("app=fixture","app=other")]) is None
@@ -111,6 +124,10 @@ try:
             observed=refresh_from_browser(context,edge_row,wait_ms=1500)
             assert observed and stable_locator(observed)==stable_locator(expired_edge) and not locator_expired(observed)
             assert urlopen(observed).read().startswith(b"#EXTM3U")
+            variant_row=replace(stream,url=expired_variant,source_page=origin+"/course/edge-variant")
+            observed_variant=refresh_from_browser(context,variant_row,wait_ms=1500)
+            assert observed_variant and stable_locator(observed_variant)==stable_locator(expired_variant)
+            assert not locator_expired(observed_variant) and urlopen(observed_variant).read().startswith(b"#EXTM3U")
             assert not context.pages
             assert refresh_from_browser(context,row,stopped=lambda:True) is None
         finally:browser.close()

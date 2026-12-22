@@ -6,7 +6,7 @@ atomically, preserving the original selected resource and receipt identity.
 """
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from .media_workspace import media_workspace,promote_media
 from yt_dlp import YoutubeDL,webvtt
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking import Request
@@ -18,8 +18,8 @@ def acquire_captions(url,dest,progress=lambda message:None,stopped=lambda:False,
     if dest.suffix.lower()!=".vtt":raise ValueError("Caption playlist requires a .vtt output")
     if dest.exists():raise FileExistsError("Destination exists; will not overwrite captions")
     dest.parent.mkdir(parents=True,exist_ok=True)
-    with TemporaryDirectory(prefix=".ida-caption-",dir=dest.parent) as work:
-        folder=Path(work);target=folder/"assembled.vtt"
+    with media_workspace(dest.parent,".ida-caption-",progress) as folder:
+        target=folder/"assembled.vtt"
         def check_stop():
             if stopped():raise RuntimeError("Caption acquisition stopped by user")
         def hook(data):
@@ -65,6 +65,5 @@ def acquire_captions(url,dest,progress=lambda message:None,stopped=lambda:False,
             or any(a.start>b.start for a,b in zip(cues,cues[1:]))):
             raise ValueError("Native caption output has absent or invalid timed cues")
         if dest.exists():raise FileExistsError("Destination created during caption assembly")
-        if os.name=="nt":os.rename(target,dest)
-        else:os.link(target,dest)
+        promote_media(target,dest,stopped)
         return {"bytes":dest.stat().st_size,"assembled":True,"cue_count":len(cues),"format":"webvtt"}

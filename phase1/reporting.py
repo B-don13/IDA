@@ -13,11 +13,14 @@ def redact_url(url):
         return urlunsplit((parts.scheme,parts.netloc,parts.path,"[redacted]",parts.fragment))
     except ValueError:return url
 
+# Some engines print only an abbreviated query rather than its full URL.
+# Redact the recognized signature envelope even in such error fragments.
+SIGNED_FRAGMENT=re.compile(r"(?i)(?:hdnts|hdntl|x-amz-signature|x-goog-signature|hmac|signature|sig)\s*(?:=|%3D)[^\s&\"'<>]+")
 def redact(value):
     """Sanitize nested data values, including URLs embedded in an error string."""
     if isinstance(value,dict):return {k:redact(v) for k,v in value.items()}
     if isinstance(value,(list,tuple)):return [redact(v) for v in value]
-    if isinstance(value,str):return URL.sub(lambda m:redact_url(m.group(0)),value)
+    if isinstance(value,str):return SIGNED_FRAGMENT.sub("[redacted signature]",URL.sub(lambda m:redact_url(m.group(0)),value))
     return value
 
 def issue_counts(issues):

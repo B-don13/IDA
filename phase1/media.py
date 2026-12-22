@@ -4,7 +4,8 @@ yt-dlp owns extraction/fragment downloading/remuxing; FFmpeg owns decoding.
 IDA only selects an existing specialist, validates its finished output, and
 promotes it to the user's ordinary destination without overwriting files.
 """
-import os,subprocess,tempfile
+import os,time
+from .media_workspace import media_workspace,run_media_process,promote_media
 from urllib.parse import urlsplit
 from pathlib import Path
 from yt_dlp import YoutubeDL
@@ -35,15 +36,27 @@ def write_session_cookiefile(destination,cookies):
     destination.write_text("\n".join(lines)+"\n",encoding="utf-8")
     return destination
 
-def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,http_headers=None,browser_cookies=None):
+def validate_video(path,stopped=lambda:False):
+    """Validate a preferred video before suppressing available alternatives."""
+    ffmpeg=str(imageio_ffmpeg.get_ffmpeg_exe())
+    r=run_media_process([ffmpeg,"-hide_banner","-nostdin","-xerror","-i",str(path),"-f","null",os.devnull],stopped)
+    if r.returncode or "Duration:" not in r.stderr or "Video:" not in r.stderr:
+        raise ValueError("Preferred resource is not a completely decodable video")
+    return True
+
+def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,http_headers=None,browser_cookies=None,require_video=False):
     dest=Path(dest)
     dest.parent.mkdir(parents=True,exist_ok=True)
     ffmpeg=Path(imageio_ffmpeg.get_ffmpeg_exe())
-    with tempfile.TemporaryDirectory(prefix=".ida-media-",dir=dest.parent) as work:
-        folder=Path(work)
+    with media_workspace(dest.parent,".ida-media-",progress) as folder:
+        last_update=0.0
         def hook(data):
+            nonlocal last_update
             if stopped():raise RuntimeError("Media acquisition stopped by user")
             if data.get("status")=="downloading":
+                now=time.monotonic()
+                if now-last_update<.25:return
+                last_update=now
                 downloaded=data.get("downloaded_bytes",0)
                 total=data.get("total_bytes") or data.get("total_bytes_estimate")
                 progress("yt-dlp downloading "+str(downloaded)+(("/"+str(total)) if total else "")+" bytes")
@@ -56,7 +69,8 @@ def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,ht
                   # lookup cannot reliably find the bundled binary for merging.
                   "ffmpeg_location":str(ffmpeg),
                   "merge_output_format":"mp4",
-                  "progress_hooks":[hook]}
+                  "progress_hooks":[hook],
+                  "skip_unavailable_fragments":False,"fragment_retries":2,"retries":2,"socket_timeout":35}
         if http_headers:settings["http_headers"]=http_headers
         if browser_cookies:
             settings["cookiefile"]=str(write_session_cookiefile(folder/"session.cookies",browser_cookies))
@@ -68,17 +82,13 @@ def acquire_stream(url,dest,progress=lambda message:None,stopped=lambda:False,ht
         result=candidates[0]
         if result.suffix.lower()!=dest.suffix.lower():
             remux=folder/("assembled"+dest.suffix)
-            r=subprocess.run([str(ffmpeg),"-hide_banner","-nostdin","-y","-i",str(result),"-c","copy",str(remux)],
-                             capture_output=True,text=True)
+            r=run_media_process([str(ffmpeg),"-hide_banner","-nostdin","-y","-i",str(result),"-c","copy",str(remux)],stopped)
             if r.returncode:raise ValueError("FFmpeg could not remux output: "+r.stderr[-850:])
             result=remux
-        r=subprocess.run([str(ffmpeg),"-hide_banner","-nostdin","-i",str(result),"-f","null",os.devnull],
-                         capture_output=True,text=True)
-        if r.returncode or "Duration:" not in r.stderr or not ("Audio:" in r.stderr or "Video:" in r.stderr):
+        r=run_media_process([str(ffmpeg),"-hide_banner","-nostdin","-xerror","-i",str(result),"-f","null",os.devnull],stopped)
+        if r.returncode or "Duration:" not in r.stderr or not ("Audio:" in r.stderr or "Video:" in r.stderr) or (require_video and "Video:" not in r.stderr):
             raise ValueError("FFmpeg could not validate downloaded media: "+r.stderr[-900:])
-        if dest.exists():raise FileExistsError("Destination exists; will not overwrite a media file")
-        if os.name=="nt":os.rename(result,dest)
-        else:os.link(result,dest)
+        promote_media(result,dest,stopped)
         return {"bytes":dest.stat().st_size,"assembled":True,
                 "audio":"Audio:" in r.stderr,"video":"Video:" in r.stderr}
 

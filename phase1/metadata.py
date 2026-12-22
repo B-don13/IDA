@@ -182,6 +182,9 @@ def relative_path(page, *, section_folders=True, use_heading=True, last_section=
     section_label=section
     name=render_template(page,filename_template,sequence) if filename_template else (page.heading if use_heading else page.title)
     name=name or page.title or page.heading or urlsplit(page.url).path.rsplit("/",1)[-1]
+    if not filename_template and page.kind=="media":
+        from .media_plan import player_display_name
+        name=player_display_name(page) or name
     if page.wgu and (m:=re.match(r"^(Section\s+\d+)\s*:\s*(.+)$",section,re.I)):
         section_label=m[1]+" - "+m[2]
         if not filename_template:name=m[1]+"： "+name

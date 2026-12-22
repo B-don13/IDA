@@ -11,9 +11,11 @@ from .readiness import wait_sync, lesson_route, textbook_route
 from .identity import logical_url, hash_route
 from .dynamic_navigation import replay_sync
 from .receipt import Receipt
+from .media_plan import AlternativeRun
+from .reporting import redact
 from .resources import extract_candidates
 from .observed import candidate as observed_candidate, MIME_SUFFIX
-from .media import acquire_stream
+from .media import acquire_stream,validate_video
 from .media_kind import caption_playlist
 from .captions import acquire_captions
 from .locator_refresh import authorization_failure,refresh_from_browser,locator_expired,stable_locator
@@ -223,9 +225,10 @@ def verify(content,p):
             raise ValueError("Embedded lesson is empty or a login form")
     return True
 
-def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=lambda:False,sf_id=SINGLEFILE_ID,timeout=240,diagnostic=lambda d:None):
+def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=lambda:False,sf_id=SINGLEFILE_ID,timeout=240,diagnostic=lambda d:None,alternative_groups=()):
     from playwright.sync_api import sync_playwright
     results={}
+    alternatives=AlternativeRun(alternative_groups)
     folder=Path(folder)
     output_receipt=Receipt(folder)
     reserved={str(folder.joinpath(*rel.parts)).casefold() for rel in paths}
@@ -252,6 +255,18 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                 if stopped():break
                 dest=folder.joinpath(*rel.parts)
                 capture_started=time.monotonic()
+                if not dest.exists() and alternatives.omit(i,results,progress,diagnostic,pages):continue
+                grouped=i in alternatives.group_for
+                validated_video=False
+                def verify_preferred(path):
+                    nonlocal validated_video
+                    progress(i,"Verifying playable preferred video")
+                    validate_video(path,stopped)
+                    validated_video=True
+                def media_progress(msg):
+                    progress(i,msg)
+                    if msg.startswith("Temporary media cleanup deferred"):
+                        diagnostic({"event":"media_cleanup_deferred","url":p.url,"detail":msg})
                 try:
                     promoted=output_receipt.promoted_path(rel,p) if provisional_file_type(p,dest) else None
                     if promoted is not None:
@@ -297,14 +312,16 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         # equivalent signed URL, while retaining original receipt identity.
                         def download_media(address):
                             adapter=acquire_captions if caption else acquire_stream
-                            return adapter(address,dest,progress=lambda msg:progress(i,msg),stopped=stopped,
+                            return adapter(address,dest,progress=media_progress,stopped=stopped,
                                 browser_cookies=context.cookies([address]),
-                                http_headers={"Referer":p.source_page} if p.source_page else None)
+                                http_headers={"Referer":p.source_page} if p.source_page else None,
+                                **({"require_video":grouped} if not caption else {}))
                         try:result=download_media(address)
                         except Exception as err:
                             fresh=refresh_locator(err)
                             if not fresh:raise
                             result=download_media(fresh)
+                        validated_video=grouped and bool(result.get("video"))
                         diagnostic({"event":"caption_playlist_acquired" if caption else "media_acquired","url":p.url,**result,"source":p.source_page,
                                     "duration_ms":round((time.monotonic()-capture_started)*1000)})
                         try:output_receipt.record(rel,p)
@@ -320,7 +337,7 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         def download_original(address):
                             return stream_original(address,dest,context.cookies([address]),source_page=p.source_page,
                                                    stopped=stopped,progress=lambda msg:progress(i,msg),
-                                                   expected_suffix=p.extension_hint,resolve_target=resolve_file)
+                                                   expected_suffix=p.extension_hint,resolve_target=resolve_file,validate_target=verify_preferred if grouped else None)
                         try:
                             try:record=download_original(address)
                             except requests.HTTPError as err:
@@ -351,6 +368,8 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                             fd,tmp=tempfile.mkstemp(prefix=".ida-",suffix=".tmp",dir=dest.parent)
                             try:
                                 with os.fdopen(fd,"wb") as stream:stream.write(content)
+                                if grouped:verify_preferred(Path(tmp))
+                                if stopped():raise RuntimeError("File transfer stopped by user")
                                 if os.name=="nt":os.rename(tmp,dest)
                                 else:os.link(tmp,dest)
                             finally:Path(tmp).unlink(missing_ok=True)
@@ -417,9 +436,30 @@ def capture(pages,paths,folder,endpoint,progress=lambda i,status:None,stopped=la
                         results[i]=(True,str(dest));progress(i,"Saved; receipt write failed (file retained)")
                     else:results[i]=(True,str(dest));progress(i,"Saved")
                 except Exception as exc:
-                    diagnostic({"event":"capture_failed","url":p.url,"error":str(exc)})
-                    results[i]=(False,str(exc));progress(i,f"Failed: {exc}")
+                    message=redact(str(exc))
+                    if stopped():
+                        diagnostic({"event":"capture_stopped","url":p.url,"error":message})
+                        progress(i,"Ready (stopped before completion)")
+                    else:
+                        diagnostic({"event":"capture_failed","url":p.url,"error":message})
+                        results[i]=(False,message);progress(i,f"Failed: {message}")
                 finally:
+                    # A relationship is not a receipt. Suppress alternatives
+                    # only after the preferred selected output is verified.
+                    if grouped and results.get(i,(False,))[0] is True:
+                        actual=Path(results[i][1])
+                        saved_rel=PurePosixPath(actual.relative_to(folder).as_posix())
+                        if output_receipt.matches(saved_rel,p):
+                            try:
+                                # Prior receipt verifies bytes, not content.
+                                # Check legacy media before skipping selected alternatives.
+                                if not validated_video:verify_preferred(actual)
+                            except Exception as exc:
+                                diagnostic({"event":"existing_preferred_video_unvalidated","url":p.url,"reason":redact(str(exc))})
+                                progress(i,"Existing file retained; trying selected video alternatives")
+                            else:
+                                alternatives.verified(i,str(actual),results,progress,diagnostic,pages)
+                                progress(i,"Saved (verified preferred video)")
                     # Keep one temporary capture tab; do not repeatedly focus Chrome.
                     # Do not move to a new capture after timeout/cancel if the prior native capture may be running.
                     if stopped() or (i in results and "timed out" in results[i][1]):break

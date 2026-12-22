@@ -10,7 +10,7 @@ import requests
 
 def stream_original(url, destination, browser_cookies=(), source_page="",
                     stopped=lambda:False, progress=lambda message:None, chunk_size=262144,
-                    expected_suffix="",resolve_target=None):
+                    expected_suffix="",resolve_target=None,validate_target=None):
     target=Path(destination)
     if target.exists():raise FileExistsError("Destination already exists")
     target.parent.mkdir(parents=True,exist_ok=True)
@@ -57,6 +57,8 @@ def stream_original(url, destination, browser_cookies=(), source_page="",
                     if expected and response.headers.get("content-encoding","identity").lower()=="identity":
                         if size!=int(expected):raise ValueError("Incomplete original transfer")
                     if size==0:raise ValueError("Original resource is empty")
+            if validate_target:validate_target(Path(tmp))
+            if stopped():raise RuntimeError("File transfer stopped by user")
             if target.exists():raise FileExistsError("Destination created during transfer")
             if os.name=="nt":os.rename(tmp,target)
             else:os.link(tmp,target)
