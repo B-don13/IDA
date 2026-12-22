@@ -43,7 +43,9 @@ def check():
         assert sum(r["status"]=="local replacement" for r in pre)==4
         package=root/"package"
         path,count=export_book(model,pages,paths,out,package)
-        assert count==4 and path==package and start.read_bytes()==source.encode()
+        assert count==4, ("localized_count",count)
+        assert path.resolve()==package.resolve(), (path,package)
+        assert start.read_bytes()==source.encode(), "original changed"
         exported=(package/"Textbook/index.html").read_bytes()
         assert js.encode() in exported and b"\r\n" in exported and b"hidden>Answer" in exported
         doc=html.fromstring(exported); anchors=doc.xpath("//a/@href")

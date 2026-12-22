@@ -31,7 +31,7 @@ class TextbookApp(App):
         self.file_btn=ttk.Button(form,text="Open HTML…",command=self.choose_file)
         self.file_btn.grid(row=0,column=3,sticky="ew",padx=(4,0))
         self.folder_btn=ttk.Button(form,text="Open folder…",command=self.choose_folder)
-        self.folder_btn.grid(row=1,column=3,sticky="ew",padx=(4,0))
+        self.folder_btn.grid(row=0,column=4,sticky="ew",padx=(4,0))
         self.additional_btn.configure(text="Explore linked page…",command=self.explore)
         self.retry_discover_btn.configure(text="Rescan / merge",command=lambda:self.start_discover(True))
         self.export_book_btn=ttk.Button(self.header,text="Portable textbook…",command=self.export_dialog)
